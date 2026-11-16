@@ -33,6 +33,13 @@ Tagging rule for pre-releases:
 - A pre-release is only "installable" while its number beats the installed app's version; once you ship a strictly higher stable, testers move to that stable automatically — no manual un-stick needed. Keep tagging newer previews as long as you want testers ahead of stable.
 - Because `/releases/latest` excludes releases marked *pre-release*, channel separation is done by **repo**, not by GitHub's prerelease flag: publish normal (non-prerelease) Releases on `MotecDataAnalyser-PreReleases`.
 
+## Pre-release channel — separate public feed
+
+A second **public** repository, `jducable00-gif/MotecDataAnalyser-PreReleases`, is a standalone self-update feed for testers. It exists so you can ship and test versions without touching the stable release path (installed apps on the default/stable feed never see pre-releases).
+
+How it works:
+... [existing content] ...
+
 Publishing a pre-release = the stable procedure with two substitutions:
 1. Add/verify a remote for the feed repo if you don't have one:
    ```powershell
@@ -41,6 +48,12 @@ Publishing a pre-release = the stable procedure with two substitutions:
 2. Run steps 3–5 above, but push the two-file commit to `dist-pre` (not `dist`) and create/verify the GitHub Release + exe asset on **MotecDataAnalyser-PreReleases** (replace every `jducable00-gif/MotecDataAnalyser-Releases` in steps 4a–5 with `jducable00-gif/MotecDataAnalyser-PreReleases`).
    - Same two-file dist tree: plain-ASCII `MotecDataAnalyser.exe` + `MotecDataAnalyser.mapping.json`. The mapping download URL is derived from the tag as `https://raw.githubusercontent.com/jducable00-gif/MotecDataAnalyser-PreReleases/{tag}/MotecDataAnalyser.mapping.json`, so both files must be present with clean names.
    - Bump `kAppVersion` (step 1) before building, exactly like a stable release — the in-app "newer than installed" comparison is identical on either feed.
+
+**CRITICAL: Distribution Repositories are Binary-Only.**
+The public repos (`.../MotecDataAnalyser-Releases` and `.../MotecDataAnalyser-PreReleases`) must NEVER contain source code. 
+- **DO NOT simply tag a commit from the development branch (e.g., `advanced`).** This exposes all your IP to the public.
+- You MUST create a "synthetic" distribution commit using the method in Step 3 (`git mktree` via Python helper) that contains ONLY the `.exe` and `.json`.
+- The GitHub Release object is MANDATORY for auto-update detection; pushing a tag alone is not enough.
 
 Notes:
 - The pre-release repo needs no source and never receives it; keep it to dist content + Releases only, same as the stable public repo.
