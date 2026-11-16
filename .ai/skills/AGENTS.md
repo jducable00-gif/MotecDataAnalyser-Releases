@@ -13,8 +13,8 @@
 | Environment script | `C:\Program Files (x86)\Embarcadero\Studio\23.0\bin\rsvars.bat` |
 | Personality | C++Builder VCL (`CppVCLApplication`) |
 | Project file | `Project1.cbproj` |
-| App type | Win32 VCL GUI (`FrameworkType=VCL`) |
-| Default config / platform | **Debug** / **Win32** |
+| App type | Win32/Win64 VCL GUI (`FrameworkType=VCL`) |
+| Default config / platform | **Debug** / **Windows 64-bit (Modern)** |
 | C++ frontend | **Clang** (`BCC_UseClassicCompiler=false`) — not classic BCC32 |
 | PCH | `Project1PCH1.h` |
 | TCHAR | `wchar_t` |
@@ -29,16 +29,16 @@ Clang here is Embarcadero's toolchain (bcc32c / bcc64), not stock LLVM. C++17-is
 PowerShell treats `(x86)` as a subexpression. Call `cmd.exe` with **single-quoted** `/c` argument:
 
 ```bat
-cmd.exe /c 'call "C:\Program Files (x86)\Embarcadero\Studio\23.0\bin\rsvars.bat" && msbuild Project1.cbproj /p:Config=Debug /p:Platform=Win32 /t:Build /v:minimal'
+cmd.exe /c 'call "C:\Program Files (x86)\Embarcadero\Studio\23.0\bin\rsvars.bat" && msbuild Project1.cbproj /p:Config=Debug /p:Platform=Win64 /t:Build /v:minimal'
 ```
 
 Outputs:
 
-- Objects / exe: `.\Win32\Debug\` (or `.\$(Platform)\$(Config)`)
-- Settings written by the app: `Win32\Debug\MotecDataAnalyser.ini`
-- Analysis thresholds (auto-created if missing): `Win32\Debug\MotecDataAnalyser.thresholds.ini`
+- Objects / exe: `.\Win64x\Debug\` (or `.\$(Platform)\$(Config)`)
+- Settings written by the app: `Win64x\Debug\MotecDataAnalyser.ini`
+- Analysis thresholds (auto-created if missing): `Win64x\Debug\MotecDataAnalyser.thresholds.ini`
 
-From the IDE: open `Project1.cbproj`, target **Win32**, configuration **Debug**, then Build / Compile.
+From the IDE: open `Project1.cbproj`, target **Windows 64-bit (Modern)**, configuration **Debug**, then Build / Compile.
 
 ### Quick start with `scripts\build.ps1`
 

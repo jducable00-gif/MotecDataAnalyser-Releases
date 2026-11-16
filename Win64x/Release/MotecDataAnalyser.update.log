@@ -1,0 +1,4 @@
+[2026-11-16 13:59:38] detection begin: /repos/jducable00-gif/MotecDataAnalyser-Releases/releases/latest
+[2026-11-16 13:59:38] HTTP 2xx OK, body=4002 bytes
+[2026-11-16 13:59:38] detection OK: tag=v5.6.19
+[2026-11-16 14:01:17] instance exiting: Run() returned — GDI+ shutdown + process exit follows

@@ -29,16 +29,20 @@ static bool SelfUpdateRenameFromNewExe(LPTSTR cmdLine, const String& selfPath)
 	bool isNewExe = selfW.size() > 8 && _wcsnicmp(&selfW[selfW.size()-8], kSuffix, 8) == 0;
 	if (!isNewExe) return false;
 
-	// Token suivant "/updated" dans une COPIE de la ligne de commande (wcstok modifie son entree).
+	// Token suivant "/updated" dans une COPIE de la ligne de commande
 	std::wstring origNameW;
 	bool afterFlag = false;
-	wchar_t buf[1024] = {0}; swprintf_s(buf, 1024, L"%ls", cmdLine);   // copie locale (wcstok modifie son entree).
-	for (wchar_t* tok = wcstok(buf, L" \t"); tok != NULL; tok = wcstok(NULL, L" \t")) {
-		if (_wcsicmp(tok, L"/updated") == 0) { afterFlag = true; continue; }
+	std::wstring cmdLineW(cmdLine); 
+	size_t start = 0, end = 0;
+
+	while ((start = cmdLineW.find_first_not_of(L" \t", end)) != std::wstring::npos) {
+		end = cmdLineW.find_first_of(L" \t", start);
+		std::wstring tok = cmdLineW.substr(start, (end == std::wstring::npos) ? std::wstring::npos : end - start);
+
+		if (_wcsicmp(tok.c_str(), L"/updated") == 0) { afterFlag = true; continue; }
 		if (!afterFlag) continue;
-		std::wstring t(tok);
-		if (t.size() >= 2 && ((t.front() == L'"') == (t.back() == L'"'))) t = t.substr(1, t.size()-2);   // dequote si present.
-		origNameW.swap(t); break;
+		if (tok.size() >= 2 && ((tok.front() == L'"') == (tok.back() == L'"'))) tok = tok.substr(1, tok.size()-2);
+		origNameW = tok; break;
 	}
 
 	const String dirPath = IncludeTrailingPathDelimiter(ExtractFilePath(selfPath));
