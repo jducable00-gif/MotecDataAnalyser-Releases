@@ -6,7 +6,7 @@
 ## 1. Data Flow (end-to-end)
 
 ```
-Source file (CSV / LD-LDX) / Live capture (AMS2, AC EVO, PMR UDP)
+Source file (CSV / LD-LDX) / Live capture (AMS2, AC EVO, PMR UDP, RaceRoom)
         |
         v
 +------------------------------------------------------+
@@ -14,6 +14,7 @@ Source file (CSV / LD-LDX) / Live capture (AMS2, AC EVO, PMR UDP)
 |  parseMotecLd() -> DecodeMotecLd() (MotecToCSV.cpp)  |
 |  Live: Ams2LiveCapture / AcsEvoLiveCapture           |
 |        PmrLiveCapture (UDP, no file import)          |
+|        RaceRoomLiveCapture (shared memory, r3e.h)    |
 |    each feed = raw dict + table-driven sink:         |
 |      build std::unordered_map<string,double> of     |
 |      RAW values -> LiveChannel::FeedLapFromTable()   |
@@ -36,7 +37,7 @@ Source file (CSV / LD-LDX) / Live capture (AMS2, AC EVO, PMR UDP)
 |  buildDataProviderFromLap(lap)                       |
 |    -> DataProvider (alias gateway + virtual channels)|
 |  AnalysisRegistry::evaluateAll(provider, settings)   |
-|    -> 4 inline rules (see section 3)                 |
+|    -> 5 inline rules (see section 3)                 |
 |  Output: std::vector<AnalysisResult>                 |
 +------------------------------------------------------+
         |
@@ -100,6 +101,7 @@ Defined inline in `MotecSetupAnalyzer.h`, registered by `buildDefaultAnalysisReg
 | Rule | Category | Logic |
 |------|----------|-------|
 | `EngineTemperatureRule` | Engine/Cooling | Water/oil temp vs `waterTempMax`/`oilTempMax` -> Critical |
+| `BrakeTemperatureRule` | Brake | Per-wheel disc temp vs VehicleDb fade-high/fade-low windows -> Critical / Warning |
 | `TyreTemperatureRule` | Tyre | Inner<=Outer -> camber; Middle vs shoulders -> pressure |
 | `TyreSuspensionBalanceRule` | Tyres | Rear outer vs front outer temp diff → rear suspension too stiff (> threshold) or too soft (< 0 °C) |
 | `HandlingBalanceRule` | Handling | Wheel slip vs max; steer/yaw combos -> under/oversteer |
@@ -149,6 +151,8 @@ Inline in the core analyzer header (previously `RecommendationEngine.h/.cpp`, no
 | `Ams2LiveCapture.h/.cpp` | AMS2 shared-memory: binary parse + data-quality guards only; raw dict → table feed (`FeedLapFromTable`). `<Sim>GetChannelTableWarning()` surfaces unresolved mapping rows at startup. Tyre-temp L/R swap stays in C++ (non-linear, by design) |
 | `AcsEvoLiveCapture.h/.cpp` | AC EVO shared-memory: same raw-dict + table-feed pattern as AMS2; wheel-speed factor derived from `kWheelRadiusM`, TCS/ABS boolean→% pre-computed into the dict |
 | `PmrLiveCapture.h/.cpp` | PMR UDP live capture (non-blocking socket, decodes RaceInfo/ParticipantState/VehicleTelemetry) -> raw dict → table feed. No file import; uses the `"PMR"` mapping.json profile (`ChannelProfile::Pmr`). Player id tracked from first `isPlayer==true` participant state (`PmrGetPlayerId()`) |
+| `RaceRoomLiveCapture.h/.cpp` | RaceRoom (rFactor-style) shared-memory live capture: attaches the `r3e` shared-memory block, copies a frame with a torn-read guard (`game_simulation_ticks` read before/after the copy via a `volatile` pointer; mismatch -> retry next tick) -> raw dict → table feed. Uses the `"R3E"` mapping.json profile |
+| `r3e.h` | RaceRoom shared-memory layout (`r3e_shared`, `r3e_int32` typedef, `player.game_simulation_ticks`) |
 | `Ams2SharedMemory.h`, `AcsEvoSharedMemory.h` | Shared-memory layout structs |
 | `Project1PCH1.h` | Precompiled header (`vcl.h`, `tchar.h`) |
 | `Unit1.h/.cpp/.dfm` | Leftover default form — not the main UI |
@@ -189,5 +193,6 @@ Inline in the core analyzer header (previously `RecommendationEngine.h/.cpp`, no
 | [`docs/NEW_ALERT_PROCEDURE.md`](./docs/NEW_ALERT_PROCEDURE.md) | Step-by-step guide for creating new diagnostic rules |
 | [`docs/TUNING_RECOMMENDATIONS.md`](./docs/TUNING_RECOMMENDATIONS.md) | Telemetry-based setup checks & warnings (decision aid, not universal values) |
 | [`docs/channels/Channel_Correspondence.md`](./docs/channels/Channel_Correspondence.md) | Cross-reference table AC EVO <-> AMS2 channel names (+ per-sim channel inventories in the same folder) |
+| [`docs/Motec_data_analyser_reflexion/Motec_data_analyser_Stage2_Corner_Behaviour_Lap_Tendency.md`](./docs/Motec_data_analyser_reflexion/Motec_data_analyser_Stage2_Corner_Behaviour_Lap_Tendency.md) | **Authoritative Stage 2 spec**: track-corner segmentation, corner-scoped evidence, and the lap-tendency resolver that balances one setup across all corners. Physics-based, no ML. Supersedes the four ATNAS docs in that folder |
 | [`docs/RELEASE_PROCEDURE.md`](./docs/RELEASE_PROCEDURE.md) | Agent-facing release procedure: version bump → build → two-file dist commit (private `release` + public `-Releases`) → publish GitHub Release with exe asset on the **public** repo only → unauthenticated feed verification. The app's self-update reads ONLY releases of the public `jducable00-gif/MotecDataAnalyser-Releases` |
 | [`.ai/skills/AGENTS.md`](./.ai/skills/AGENTS.md) | Toolchain, build & debug reference |
