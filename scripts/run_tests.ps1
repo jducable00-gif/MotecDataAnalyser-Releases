@@ -47,8 +47,9 @@ $HARNESS = @(
     # RuleConfig.cpp: LiveChannelResolver.o references RuleConfig::instance().
     @{ Name="pmr_decoder";       Exe="test_pmr_decoder.exe";
         Args=@("-I..","-o","test_pmr_decoder.exe", "..\PmrLiveCapture.cpp", "..\LiveChannelResolver.cpp", "..\RuleConfig.cpp", "test_pmr_decoder.cpp") },
+    # SessionRecorder.cpp: PmrFeedLap takes a SessionRecorder* for the .ld export buffer.
     @{ Name="pmr_feed";          Exe="test_pmr_feed.exe";
-        Args=@("-I..","-o","test_pmr_feed.exe", "..\PmrLiveCapture.cpp", "..\LiveChannelResolver.cpp", "..\RuleConfig.cpp", "test_pmr_feed.cpp") },
+        Args=@("-I..","-o","test_pmr_feed.exe", "..\PmrLiveCapture.cpp", "..\LiveChannelResolver.cpp", "..\RuleConfig.cpp", "..\SessionRecorder.cpp", "test_pmr_feed.cpp") },
     @{ Name="pmr_socket";        Exe="test_pmr_socket.exe";
         Args=@("-I..","-o","test_pmr_socket.exe", "..\PmrLiveCapture.cpp", "..\LiveChannelResolver.cpp", "..\RuleConfig.cpp", "test_pmr_socket.cpp") },
     # VehicleDb*.cpp + ReleaseInfo.cpp: LapReportGenerator now references Ams2VehicleDb (same set as comparison_engine).

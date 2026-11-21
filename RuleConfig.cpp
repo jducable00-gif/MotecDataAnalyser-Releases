@@ -653,7 +653,9 @@ void RuleConfig::buildDefaults() {
         RuleSymptom r;
         r.id = "front_understeer_entry";
         addCause(r, "front_camber_insufficient", 0.40, "increase_front_camber", "increase");
-        addCause(r, "front_roll_stiffness_low", 0.30, "stiffen_front_anti_roll", "stiffer");
+        // Polarity: a stiffer front ARB raises the front's share of lateral load transfer and
+        // saturates the outside front first -> MORE understeer. Fix is soften front / stiffen rear.
+        addCause(r, "front_roll_stiffness_high", 0.30, "soften_front_anti_roll", "softer");
         addCause(r, "front_pressure_low", 0.20, "increase_front_pressure", "increase");
         addCause(r, "front_rebound_too_soft", 0.10, "increase_front_rebound", "stiffer");
         r.validationChannels.push_back("front_slip_angle");
@@ -744,7 +746,7 @@ void RuleConfig::buildDefaults() {
         RuleSymptom r;
         r.id = "front_understeer_exit";
         addCause(r, "front_camber_insufficient", 0.35, "increase_front_camber", "increase");
-        addCause(r, "front_roll_stiffness_low", 0.25, "stiffen_front_anti_roll", "stiffer");
+        addCause(r, "front_roll_stiffness_high", 0.25, "soften_front_anti_roll", "softer");
         addCause(r, "front_pressure_low", 0.25, "increase_front_pressure", "increase");
         addCause(r, "aero_balance_front_heavy", 0.15, "reduce_front_downforce", "reduce");
         r.validationChannels.push_back("front_slip_angle");
@@ -757,7 +759,9 @@ void RuleConfig::buildDefaults() {
         RuleSymptom r;
         r.id = "rear_oversteer_entry";
         addCause(r, "rear_spring_too_soft", 0.35, "stiffen_rear_spring", "stiffer");
-        addCause(r, "rear_roll_stiffness_low", 0.30, "stiffen_rear_anti_roll", "stiffer");
+        // Polarity: a stiffer rear ARB raises the rear's share of lateral load transfer ->
+        // MORE oversteer. Fix is soften rear / stiffen front.
+        addCause(r, "rear_roll_stiffness_high", 0.30, "soften_rear_anti_roll", "softer");
         addCause(r, "rear_pressure_high", 0.20, "reduce_rear_pressure", "reduce");
         addCause(r, "differential_too_open", 0.15, "increase_diff_lock", "increase");
         r.validationChannels.push_back("rear_slip_angle");

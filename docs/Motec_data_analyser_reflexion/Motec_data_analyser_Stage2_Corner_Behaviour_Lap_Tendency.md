@@ -20,12 +20,12 @@ The word "corner" must **not** be used for a wheel position. See §4.
 | Stage | Ready? | Blocking work |
 |---|---|---|
 | **2a** | **Yes** — codeable as written | none beyond the steps listed in §12 |
-| **2b** | **No** | ARB polarity review + ~40-row `parameterInteractions` table (§8.1); `netRecommendationMin` calibration (§11) |
+| **2b** | **No** | author the ~40-row `parameterInteractions` table (§8.1); calibrate `netRecommendationMin` (§11) |
 | **2c** | No | depends on 2b output |
 
-Two decisions are needed from you before 2b can be authored, both vehicle-dynamics rather than
-code: the anti-roll-bar polarity in §8.1, and whether the resolver's parameter scope should be
-narrowed to what you actually adjust between stints.
+The anti-roll-bar polarity question that blocked 2b is **resolved** — the catalog was inverted
+and has been corrected (§8.1). What remains for 2b is content authoring, not design: the
+two-sided parameter table over the full 20-parameter scope.
 
 ---
 
@@ -510,22 +510,44 @@ Parameters in scope: `front_ARB`, `rear_ARB`, `front_spring`, `rear_spring`, `br
 `rear_damper_lsr`, `rear_damper_hsr`, `front_camber`, `rear_camber`, `front_toe`, `rear_toe`,
 `front_wing`, `rear_wing`, `ride_height_split (rake)`, `diff_preload`, `diff_accel`.
 
-### Blocking prerequisite: verify ARB polarity before authoring the table
+### Resolved: ARB polarity in the catalog was inverted (fixed)
 
-The catalog's anti-roll-bar polarity contradicts the standard result, and the resolver will
-inherit whichever is wrong:
+The catalog used to say the opposite of standard vehicle dynamics, and the resolver would have
+inherited whichever reading was wrong:
 
-| Catalog entry | Catalog says | Standard vehicle dynamics |
+| Catalog entry | Was | Now |
 |---|---|---|
-| `front_understeer_entry` ← `front_roll_stiffness_low` → `stiffen_front_anti_roll` | stiffen front ARB **fixes** understeer | stiffer front ARB raises the front's share of lateral load transfer, saturating the outside front first → **more** understeer. Fix is *soften front* or *stiffen rear*. |
-| `rear_oversteer_entry` ← `rear_roll_stiffness_low` → `stiffen_rear_anti_roll` | stiffen rear ARB **fixes** oversteer | stiffer rear ARB raises rear load transfer → **more** oversteer. Fix is *soften rear* or *stiffen front*. |
+| `front_understeer_entry` | `front_roll_stiffness_low` → `stiffen_front_anti_roll` [stiffer] | `front_roll_stiffness_high` → `soften_front_anti_roll` [softer] |
+| `front_understeer_exit` | `front_roll_stiffness_low` → `stiffen_front_anti_roll` [stiffer] | `front_roll_stiffness_high` → `soften_front_anti_roll` [softer] |
+| `rear_oversteer_entry` | `rear_roll_stiffness_low` → `stiffen_rear_anti_roll` [stiffer] | `rear_roll_stiffness_high` → `soften_rear_anti_roll` [softer] |
 
-The catalog is internally self-consistent, so **the cost model cannot catch this** — both sides
-of the arithmetic would carry the same inverted sign. It has to be settled by domain review.
+Weights were preserved; only the cause id, adjustment and direction changed. The three
+`[SymptomWeights]` keys in the checked-in `MotecDataAnalyser.thresholds.ini` were renamed to
+match, otherwise the operator's stored weights would have silently stopped applying.
 
-Action: confirm or correct the polarity for the series you actually run (AMS2), then author
-`parameterInteractions` from the corrected reading. If the catalog is wrong, fix it there too —
-today's `Handling` advice is affected by the same sign.
+Why this needed a human: the catalog is internally self-consistent, so **the cost model cannot
+catch a wrong sign** — benefit and cost would carry the same inverted sign and the arithmetic
+stays clean while the advice is backwards. `docs/TUNING_RECOMMENDATIONS.md` already had the
+correct polarity, which is what made the code the odd one out.
+
+Pinned by `testAntiRollBarPolarity()` in `scripts/test_comparison_engine.cpp`, which asserts the
+corrected cause/adjustment/direction **and** that the inverted adjustment is absent.
+
+**Open observation to validate with Stage 2 data, not to encode now.** The driver reports the
+catalog's (inverted) ARB advice appeared to work *mostly in slow corners*. Two readings are
+consistent with that, and they are not distinguishable from the current data:
+
+- ARB effects scale with lateral load transfer, so they are genuinely weaker in slow corners —
+  a change made there may have been within noise, and the perceived effect came from whatever
+  else changed alongside it.
+- Slow corners are traction-limited rather than grip-limited, where ARB changes shift peak
+  grip distribution on exit in ways the mid-corner load-transfer argument does not describe.
+
+Do **not** add a corner-class condition to the ARB edges on the strength of this. Once §7
+produces per-corner findings, compare the same symptom's severity in Low vs High corner classes
+against what was actually adjusted, and let the data decide whether
+`parameterInteractions` needs per-corner-class weights. Until then the edges stay
+corner-class-agnostic and §8.2's `timeShare` weighting is the only corner-level modulation.
 
 ## 8.2 Scoring
 
@@ -762,8 +784,9 @@ Deliverable: a per-corner table in `ReportSection::Diagnostics`, no recommendati
 This alone un-stubs `BrakeLockupInstabilityRule` and `ThermalDegradationRule`.
 
 **Stage 2b — resolver and balance report.**
-ARB polarity review (§8.1, **must precede authoring**) → author `parameterInteractions`
-(~40 rows) → scoring and decision rules (§8.2–8.3) → `ReportSection::CornerBalance` plus all
+Author `parameterInteractions`
+(~40 rows, full 20-parameter scope of §8.1) → scoring and decision rules (§8.2–8.3) →
+`ReportSection::CornerBalance` plus all
 downstream surfaces (§8.4) → calibrate `netRecommendationMin` from real data (§11).
 Deliverable: the balanced lap recommendation with explicit trade-offs. **This is the feature
 you asked for.**

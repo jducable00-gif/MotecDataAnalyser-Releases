@@ -8,6 +8,7 @@
 //       traceability reason when required channels are missing per profile.
 //    C. Multi-candidate cause ranking order + confidence-label boundaries at
 //       0.30 / 0.60 / 0.85 (rankCauses modulation x1.25 / none / x0.75).
+//    C2. Anti-roll-bar polarity in the built-in rule catalog (sign pin).
 //    D. L/R asymmetry verdicts: comparable -> repeated; track bias -> artifact;
 //       insufficient data -> inconclusive.
 //    E. Gate-logic primitives: single-lap confidence cap at MEDIUM(0.60), label
@@ -272,6 +273,60 @@ static void testCauseRankingAndLabels() {
     CHECK(diag::diagnosticConfidenceLabel(0.29) == std::string("LOW"));      // below LOW band top
 
     std::printf("   ranking order + label boundaries (0.30/0.60/0.85) OK\n");
+}
+
+// ===========================================================================
+// C2. Anti-roll-bar polarity in the built-in catalog.
+//     A stiffer ARB raises that axle's share of lateral load transfer, so it
+//     makes THAT axle's grip the limiting one: stiffer front -> more
+//     understeer, stiffer rear -> more oversteer. The catalog used to say the
+//     opposite. These checks pin the corrected sign so it cannot silently
+//     regress -- the Stage 2 cost model cannot catch a wrong sign here because
+//     benefit and cost would carry the same inverted sign.
+// ===========================================================================
+static void testAntiRollBarPolarity() {
+    section("C2: Anti-roll-bar polarity in the rule catalog");
+
+    struct Expectation {
+        const char* symptom;
+        const char* wantCause;
+        const char* wantAdjustment;
+        const char* wantDirection;
+        const char* forbiddenAdjustment;
+    };
+
+    const Expectation cases[] = {
+        { "front_understeer_entry", "front_roll_stiffness_high",
+          "soften_front_anti_roll", "softer", "stiffen_front_anti_roll" },
+        { "front_understeer_exit",  "front_roll_stiffness_high",
+          "soften_front_anti_roll", "softer", "stiffen_front_anti_roll" },
+        { "rear_oversteer_entry",   "rear_roll_stiffness_high",
+          "soften_rear_anti_roll",  "softer", "stiffen_rear_anti_roll" },
+    };
+
+    for (std::size_t c = 0; c < sizeof(cases) / sizeof(cases[0]); ++c) {
+        const Expectation& e = cases[c];
+        const RuleSymptom* sym = diag::findSymptom(e.symptom);
+        CHECK_MSG(sym != nullptr, e.symptom);
+        if (!sym) continue;
+
+        const CauseEntry* found = nullptr;
+        bool forbiddenPresent = false;
+        for (std::size_t i = 0; i < sym->causes.size(); ++i) {
+            if (sym->causes[i].cause == e.wantCause) found = &sym->causes[i];
+            if (sym->causes[i].adjustment == e.forbiddenAdjustment) forbiddenPresent = true;
+        }
+
+        CHECK_MSG(found != nullptr, e.wantCause);
+        if (found) {
+            CHECK(found->adjustment == std::string(e.wantAdjustment));
+            CHECK(found->direction == std::string(e.wantDirection));
+            CHECK(found->weight > 0.0);
+        }
+        CHECK_MSG(!forbiddenPresent, e.forbiddenAdjustment);
+    }
+
+    std::printf("   ARB polarity (soften front / soften rear) OK\n");
 }
 
 // ===========================================================================
@@ -813,6 +868,7 @@ int main() {
     testPhaseSegmentation();
     testChannelAbsentMatrix();
     testCauseRankingAndLabels();
+    testAntiRollBarPolarity();
     testLRAsymmetryVerdicts();
     testGateLogicPrimitives();
     testLegacyRuleNonRegression();
