@@ -788,6 +788,10 @@ void RuleConfig::buildDefaults() {
         {"STEERANGLE", "STEERANGLE"},
         {"YAW_RATE", "ROTY"},
         {"ROTY", "ROTY"},
+        // AMS2 .ld exports name the yaw rate "Angular Velocity Y" (rad/s), same
+        // unit as ROTY, so it feeds the canonical ROTY channel directly.
+        {"ANGULAR_VELOCITY_Y", "ROTY"},
+        {"ANGVELY", "ROTY"},
         {"G_FORCE_LAT", "LAT_G"},
         {"G_FORCE_LONG", "LONG_G"},
         {"LAT_G", "LAT_G"},

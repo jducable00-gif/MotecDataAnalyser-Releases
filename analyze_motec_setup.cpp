@@ -213,6 +213,7 @@ enum ChannelDispatch {
 static ChannelDispatch dispatchForChannel(const std::string& key, ChannelProfile profile) {
     // Check standard raw channel names first (Motec LD / EVO / AMS2 native names).
     static const std::unordered_map<std::string, ChannelDispatch> dispatchMap = {
+        {"STEERANGLE", CH_STEERANGLE},
         {"ROTY", CH_ROTY}, {"LAT_G", CH_LAT_G}, {"LONG_G", CH_LONG_G}, {"BRAKE", CH_BRAKE},
         {"THROTTLE", CH_THROTTLE}, {"SUS_TRAVEL_LF", CH_SUS_TRAVEL_LF}, {"SUS_TRAVEL_RF", CH_SUS_TRAVEL_RF},
         {"SUS_TRAVEL_LR", CH_SUS_TRAVEL_LR}, {"SUS_TRAVEL_RR", CH_SUS_TRAVEL_RR}, {"SPEED", CH_SPEED},

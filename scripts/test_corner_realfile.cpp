@@ -95,6 +95,27 @@ int main(int argc, char** argv) {
     for (std::size_t l = 0; l < offLaps.size(); ++l)
         CHECK(offLaps[l].corners.empty());      // spec 12.1: off means no data
 
+    // --- handling-channel regression ---------------------------------------
+    // The file-import path must dispatch steering angle. Without a CH_STEERANGLE
+    // entry in dispatchForChannel(), lap.steerAngle stayed empty, sampleSteer was
+    // NaN, and addHandlingSample() rejected every row (it requires steer, yaw,
+    // latG and longG all finite) — silently killing all handling analysis.
+    {
+        std::size_t steerSamples = 0, yawSamples = 0, latGSamples = 0, longGSamples = 0;
+        for (std::size_t l = 0; l < offLaps.size(); ++l) {
+            steerSamples  += offLaps[l].steerAngle.count;
+            yawSamples    += offLaps[l].yawRate.count;
+            latGSamples   += offLaps[l].latG.count;
+            longGSamples  += offLaps[l].longG.count;
+        }
+        std::printf("handling samples: steer=%zu yaw=%zu latG=%zu longG=%zu\n",
+                    steerSamples, yawSamples, latGSamples, longGSamples);
+        CHECK(steerSamples > 0);
+        CHECK(yawSamples   > 0);
+        CHECK(latGSamples  > 0);
+        CHECK(longGSamples > 0);
+    }
+
     // --- feature on ---------------------------------------------------------
     g_thresholds.cornerEnabled = true;
     // Tuning overrides for the peak-based segmenter, so a threshold sweep does
