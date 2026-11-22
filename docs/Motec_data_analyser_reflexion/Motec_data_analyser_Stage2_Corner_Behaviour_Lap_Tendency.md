@@ -179,7 +179,7 @@ Skipping this step guarantees a class of bug where a wheel index is read as a co
 ## 5.1 Principle: instantiate existing accumulators per corner
 
 `LapStats` is **not** aggregate-only. It already holds mergeable, non-trivial accumulators:
-`VelocityHistogram`, `DamperCornerStats` (with `merge()`), `PhaseAccumulator phases[7]`,
+`VelocityHistogram`, `DamperWheelStats` (with `merge()`), `PhaseAccumulator phases[7]`,
 `LapDelta`, and raw sums for steer/yaw covariance
 ([MotecSetupAnalyzer.h:1653-1710](../../MotecSetupAnalyzer.h)).
 

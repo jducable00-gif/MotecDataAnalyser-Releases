@@ -161,7 +161,7 @@ A proposed rule is NOT ready for implementation until it passes ALL of these:
 
 ### High-Value Gaps (candidates for next rules, in priority order)
 1. **Brake thermal management** — per-wheel temp trend + L/R asymmetry detection. Channels fully available on all 3 profiles. Physics is straightforward. No current rule touches brakes at all beyond the settings form display.
-2. **Suspension travel analysis (EVO/AMS2)** — bump/rebound ratio, bottoming-out frequency, static ride height drift over session (spring fatigue / thermal softening). Channels available; `evaluateDamperCorner` exists in code but is NOT wired to a registered rule yet.
+2. **Suspension travel analysis (EVO/AMS2)** — bump/rebound ratio, bottoming-out frequency, static ride height drift over session (spring fatigue / thermal softening). Channels available; `evaluateDamperWheel` exists in code but is NOT wired to a registered rule yet.
 3. **Rake stability** — longitudinal balance proxy. Virtual channel already computed. No rule uses it. Would detect "car pitches too much under braking/acceleration" → spring rate F/R imbalance.
 4. **Tyre temp L/R asymmetry (mechanical flag)** — Current `TyreTemperatureRule` looks at inner/middle/outer per wheel but does NOT compare left vs right on the same axle for sustained deltas > threshold. This is the single most common "something's bent" indicator and it's missing.
 5. **Multi-lap trend detection** — None of the current rules look at *change over time*. A water temp that's 95°C on lap 1 but 108°C on lap 6 is more dangerous than a stable 102°C. No rule implements slope/trend logic yet.

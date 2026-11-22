@@ -126,11 +126,16 @@ evaluateLapWithRules(lap, settings) {
 
 Inline in the core analyzer header (previously `RecommendationEngine.h/.cpp`, now merged):
 
-- `detail::evaluateDamperCorner(stats, cornerLabel, ...)` -> detects 3 issues:
+- `detail::evaluateDamperWheel(stats, wheelLabel, ...)` -> detects 3 issues:
   1. Bump/rebound asymmetry > threshold
   2. High-speed share > max
   3. Low-speed share high AND stdDev < max (suspension nearly static)
-- `hasDamperIssue(stats)` = shorthand for LF corner
+- `hasDamperIssue(stats)` = shorthand for one wheel-station histogram
+
+> **Naming:** "corner" in this codebase means **wheel station** (LF/RF/LR/RR) for damper/slip/
+> travel types (`DamperWheelStats`, `evaluateDamperWheel`, `pickDamperHistogram`). Track-corner
+> types are introduced by Stage 2 (`docs/Motec_data_analyser_reflexion/`). Do not reuse the
+> wheel-sense name for track corners.
 
 > **Note:** The structured `Recommendation` pipeline (`computeConfidence`, `dataQualityLabel`, `applyRuleToRecommendation`, `findSymptomRule`) was **removed** as dead code. The `CauseEntry` and `Recommendation` structs still exist in `MotecSetupAnalyzer.h` but are **not wired** to the active engine. They will be re-wired when the report engine is extended.
 
@@ -142,7 +147,7 @@ Inline in the core analyzer header (previously `RecommendationEngine.h/.cpp`, no
 | `MotecSetupForm.h/.cpp/.dfm` | Main VCL form: file dialogs, progress, report tabs, GDI+ paint boxes (tyre temps, suspension/damper), threshold INI load/save, live-capture wiring |
 | `MotecSettingsForm.h/.cpp/.dfm` | Threshold editor dialog (6 tabs: General, Tyre, Handling, Thermal, Suspension, Brake). Reads/writes `g_thresholds` directly |
 | `LiveChannelResolver.h/.cpp` | Table-driven live feed: `ResolvedChannelTable::build(profile)` resolves mapping.json LIVE rows into per-alias value sinks (`FeedLapFromTable(lap, rawDict, table, tSeconds)`); damper dual-write for PMR (springStrain → susTravel + damper addSample) attached at build time |
-| `MotecSetupAnalyzer.h` | Core types: `LapStats`, `DataProvider`, `AnalysisAlias`, `ChannelMapping`, `AnalysisRule`, `AnalysisRegistry`, `AnalysisResult`, `AnalysisSettings`, `Thresholds` + `g_thresholds`, 4 inline rule classes, damper-velocity detection (`evaluateDamperCorner`, `hasDamperIssue`), `CauseEntry`/`Recommendation` (disabled pipeline) |
+| `MotecSetupAnalyzer.h` | Core types: `LapStats`, `DataProvider`, `AnalysisAlias`, `ChannelMapping`, `AnalysisRule`, `AnalysisRegistry`, `AnalysisResult`, `AnalysisSettings`, `Thresholds` + `g_thresholds`, 4 inline rule classes, damper-velocity detection (`evaluateDamperWheel`, `hasDamperIssue`), `CauseEntry`/`Recommendation` (disabled pipeline) |
 | `analyze_motec_setup.cpp` | LD/LDX parsing (`parseMotecLd`), `buildDataProviderFromLap`, `evaluateLapWithRules`, `mapAnalysisResultToReportSection`, `saveSymptomWeights`/`loadSymptomWeights`. File-import path still uses flat alias maps (not migrated — no silent-gap risk, see plan §11 Q6) |
 | `RuleConfig.h/.cpp` | Singleton: symptom registry + channel alias mappings + JSON parser. `buildDefaults()`, `resolveAlias()`, `loadChannelMappings()` |
 | `VehicleDb.h/.cpp` (+ `VehicleDbRow.h`, `VehicleDbBuckets.h`, 4× `VehicleDbData_*.cpp`) | **Layer 1** embedded AMS2 vehicle DB (507 cars). Plain C++ aggregate rows — one aligned line per car, split by letter range. Source JSON (`data/reference/ams2_vehicles_db.json`) is converted to `.cpp` tables by `scripts/json_to_vehicle_db.py`; no runtime file I/O or JSON parsing. Typed API: `Ams2VehicleDb::instance()` → `find(name, car)` / `vehicleCount()` / `allNames()`, exposing mass/CG + per-wheel brake temp ranges + engine temps |

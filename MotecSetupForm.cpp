@@ -4290,11 +4290,11 @@ void __fastcall TFormMotecSetup::UpdateSuspension(std::vector<LapStats>& laps)
 
     LapStats avg = buildAverageLapData(laps);
 
-    // Corner order: 0=LF, 1=RF, 2=LR, 3=RR.
+    // Wheel-station order: 0=LF, 1=RF, 2=LR, 3=RR.
     // Priority (profile-agnostic): direct suspension-velocity channel first;
     // fall back to the virtual channel derived from damper travel over time.
     const VelocityHistogram* suspVels[4] = { &avg.suspVelLF, &avg.suspVelRF, &avg.suspVelLR, &avg.suspVelRR };
-    const DamperCornerStats* dampers[4] = { &avg.damperLF, &avg.damperRF, &avg.damperLR, &avg.damperRR };
+    const DamperWheelStats* dampers[4] = { &avg.damperLF, &avg.damperRF, &avg.damperLR, &avg.damperRR };
     const StatSummary* travels[4] = { &avg.susTravelLF, &avg.susTravelRF, &avg.susTravelLR, &avg.susTravelRR };
     const StatSummary* bumpstops[4] = { &avg.bumpStopLF, &avg.bumpStopRF, &avg.bumpStopLR, &avg.bumpStopRR };
 

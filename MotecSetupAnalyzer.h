@@ -323,7 +323,7 @@ enum class AnalysisAlias {
     HandlingSampleCountEntry,       // total corner-entry indicator sample count
     HandlingSampleCountExit,        // total corner-exit indicator sample count
 
-    // --- Per-corner wheel slip (replaces front/rear averages for diagnostics) ---
+    // --- Per-wheel-station slip (replaces front/rear averages for diagnostics) ---
     WheelSlipLF,
     WheelSlipRF,
     WheelSlipLR,
@@ -344,7 +344,7 @@ enum class AnalysisAlias {
     WheelSpeedFrontAvg,
     WheelSpeedRearAvg,
 
-    // --- Suspension travel & bumpstop engagement per corner ---
+    // --- Suspension travel & bumpstop engagement per wheel station ---
     SusTravelMeanLF,
     SusTravelMeanRF,
     SusTravelMeanLR,
@@ -377,7 +377,7 @@ enum class AnalysisAlias {
     TrackTempAvg,
     AmbientTempAvg,
 
-    // --- Tyre air temps per corner (EVO TYRE_TAIR_XX) ---
+    // --- Tyre air temps per wheel station (EVO TYRE_TAIR_XX) ---
     TyreAirTempLF,
     TyreAirTempRF,
     TyreAirTempLR,
@@ -1327,10 +1327,12 @@ private:
 };
 
 // ===============================
-// DamperCornerStats: derives shaft velocity from consecutive suspension
+// DamperWheelStats: derives shaft velocity from consecutive suspension
 // travel samples (dTravel/dt) and accumulates it into a VelocityHistogram.
+// "Wheel" is deliberate: this is one wheel station, not one track corner.
+// Stage 2 introduces track-corner types, so the wheel sense must not say "corner".
 // ===============================
-struct DamperCornerStats {
+struct DamperWheelStats {
     VelocityHistogram histogram;
     double lastTravel = std::numeric_limits<double>::quiet_NaN();
     double lastTime = std::numeric_limits<double>::quiet_NaN();
@@ -1355,7 +1357,7 @@ struct DamperCornerStats {
         lastTime = timeSeconds;
     }
 
-    void merge(const DamperCornerStats& other) {
+    void merge(const DamperWheelStats& other) {
         histogram.merge(other.histogram);
     }
 };
@@ -1652,13 +1654,16 @@ struct LapStats {
     StatSummary bumpStopLR;
     StatSummary bumpStopRR;
 
-    // Damper shaft velocity histograms, derived from suspension travel
-    DamperCornerStats damperLF;
-    DamperCornerStats damperRF;
-    DamperCornerStats damperLR;
-    DamperCornerStats damperRR;
+    // Damper shaft velocity histograms, derived from suspension travel.
+    // One entry per WHEEL STATION (LF/RF/LR/RR) — not per track corner.
+    DamperWheelStats damperLF;
+    DamperWheelStats damperRF;
+    DamperWheelStats damperLR;
+    DamperWheelStats damperRR;
 
     // Entry and exit handling evidence derived from the synchronized samples.
+    // These are driving-PHASE accumulators (corner entry / corner exit phases),
+    // not track-corner records; Stage 2 track corners live in `corners` below.
     HandlingPhaseStats cornerEntry;
     HandlingPhaseStats cornerExit;
     bool handlingHasPrevious = false;
@@ -1917,8 +1922,8 @@ inline AnalysisSettings buildDefaultAnalysisSettings() {
 
 // ===============================
 // Damper histogram metric extraction for diagnostic rules.
-// Returns asymmetry % and high-speed share % from a corner's velocity histogram,
-// using the same zone split as detail::evaluateDamperCorner().
+// Returns asymmetry % and high-speed share % from one wheel station's velocity
+// histogram, using the same zone split as detail::evaluateDamperWheel().
 // Both values are 0.0 when sample count is below g_thresholds.minDamperSamples.
 // ===============================
 struct DamperMetrics {
@@ -1951,7 +1956,7 @@ inline void addSummaryValue(DataProvider& provider, AnalysisAlias alias,
         provider.setValue(alias, summary.average());
 }
 
-// Sets an axle-average value only when BOTH corner summaries have data.
+// Sets an axle-average value only when BOTH wheel summaries have data.
 // This ensures a missing channel on one side does not produce a half-axle average.
 inline void addAxleAverage(DataProvider& provider, AnalysisAlias alias,
                            const StatSummary& left, const StatSummary& right) {
@@ -1986,9 +1991,9 @@ inline DataProvider buildDataProviderFromLap(const LapStats& lap) {
     addSummaryValue(provider, AnalysisAlias::TyreTempRROuter, lap.tyreOuterTempRR);
 
     const double rideHeightToMm = lap.rideHeightUnit == RideHeightUnit::Centimeters ? 10.0 : 1.0;
-    const bool hasRearCornerHeights = lap.aeroHeight2.count > 0 && lap.aeroHeight3.count > 0;
+    const bool hasRearWheelHeights = lap.aeroHeight2.count > 0 && lap.aeroHeight3.count > 0;
     const bool hasAxleHeights = lap.aeroHeight0.count > 0 && lap.aeroHeight1.count > 0;
-    if (hasRearCornerHeights) {
+    if (hasRearWheelHeights) {
         provider.setValue(AnalysisAlias::RideHeightFL, lap.aeroHeight0.average() * rideHeightToMm);
         provider.setValue(AnalysisAlias::RideHeightFR, lap.aeroHeight1.average() * rideHeightToMm);
         provider.setValue(AnalysisAlias::RideHeightRL, lap.aeroHeight2.average() * rideHeightToMm);
@@ -2023,7 +2028,7 @@ inline DataProvider buildDataProviderFromLap(const LapStats& lap) {
         provider.setValue(AnalysisAlias::HandlingSampleCountExit,
                           static_cast<double>(lap.cornerExit.sampleCount));
 
-    // --- Per-corner wheel slip (Phase 0) ---
+    // --- Per-wheel-station slip (Phase 0) ---
     addSummaryValue(provider, AnalysisAlias::WheelSlipLF, lap.wheelSlipLF);
     addSummaryValue(provider, AnalysisAlias::WheelSlipRF, lap.wheelSlipRF);
     addSummaryValue(provider, AnalysisAlias::WheelSlipLR, lap.wheelSlipLR);
@@ -2071,13 +2076,13 @@ inline DataProvider buildDataProviderFromLap(const LapStats& lap) {
         const bool hasRight = rightH.totalCount >= static_cast<std::size_t>(g_thresholds.minDamperSamples);
 
         if (hasLeft && hasRight) {
-            // Average both corners for a representative axle value.
+            // Average both wheel stations for a representative axle value.
             const DamperMetrics lm = computeDamperMetrics(leftH);
             const DamperMetrics rm = computeDamperMetrics(rightH);
             p.setValue(asymmetryAlias,  (lm.asymmetryPct + rm.asymmetryPct) * 0.5);
             p.setValue(highSpeedAlias,  (lm.highSpeedSharePct + rm.highSpeedSharePct) * 0.5);
         } else if (hasLeft || hasRight) {
-            // Only one corner available — use it as-is rather than half-axle average.
+            // Only one wheel station available — use it as-is rather than half-axle average.
             const DamperMetrics m = computeDamperMetrics(hasLeft ? leftH : rightH);
             p.setValue(asymmetryAlias,  m.asymmetryPct);
             p.setValue(highSpeedAlias,  m.highSpeedSharePct);
@@ -2109,7 +2114,7 @@ inline DataProvider buildDataProviderFromLap(const LapStats& lap) {
     addSummaryValue(provider, AnalysisAlias::TrackTempAvg,   lap.trackTemp);
     addSummaryValue(provider, AnalysisAlias::AmbientTempAvg, lap.ambientTemp);
 
-    // --- Tyre air temps per corner (Phase 0) ---
+    // --- Tyre air temps per wheel station (Phase 0) ---
     addSummaryValue(provider, AnalysisAlias::TyreAirTempLF, lap.tyreAirTempLF);
     addSummaryValue(provider, AnalysisAlias::TyreAirTempRF, lap.tyreAirTempRF);
     addSummaryValue(provider, AnalysisAlias::TyreAirTempLR, lap.tyreAirTempLR);
@@ -2140,12 +2145,13 @@ struct DamperFinding {
     std::string text;
 };
 
-// Evaluates one corner's damper-velocity histogram against an ideal symmetric bell shape
-// (low/high-speed bump vs rebound split at ~50 mm/s, the common sim-racing damper cutoff).
-inline DamperFinding evaluateDamperCorner(const DamperCornerStats& stats,
-                                          const std::string& cornerLabelEn,
-                                          const std::string& cornerLabelFr,
-                                          ReportLanguage language) {
+// Evaluates one wheel station's damper-velocity histogram against an ideal
+// symmetric bell shape (low/high-speed bump vs rebound split at ~50 mm/s, the
+// common sim-racing damper cutoff). `wheelLabel*` names the wheel station (LF/RF/LR/RR).
+inline DamperFinding evaluateDamperWheel(const DamperWheelStats& stats,
+                                         const std::string& wheelLabelEn,
+                                         const std::string& wheelLabelFr,
+                                         ReportLanguage language) {
     auto tr = [&](const std::string& en, const std::string& fr) -> std::string {
         return language == ReportLanguage::French ? fr : en;
     };
@@ -2165,7 +2171,7 @@ inline DamperFinding evaluateDamperCorner(const DamperCornerStats& stats,
     double highSpeedShare = highBump + highRebound;
     double lowSpeedShare  = lowBump + lowRebound;
 
-    std::string label = tr(cornerLabelEn, cornerLabelFr);
+    std::string label = tr(wheelLabelEn, wheelLabelFr);
 
     if (std::abs(asymmetry) > g_thresholds.damperAsymmetryThreshold) {
         finding.issue = true;
@@ -2324,30 +2330,30 @@ inline DamperZoneReport evaluateDamperZones(const VelocityHistogram& h, ReportLa
 
 } // namespace detail
 
-// True when a corner's damper-velocity distribution indicates an issue
+// True when a wheel station's damper-velocity distribution indicates an issue
 // (any of the 4 zones HSC/LSC/LSR/HSR is Moderate or Important).
 inline bool hasDamperIssue(const VelocityHistogram& h) {
     DamperZoneReport report = detail::evaluateDamperZones(h, ReportLanguage::English);
     return report.hasData && report.anyIssue();
 }
 
-// Human-readable damper recommendation for one corner (localized).
-// cornerIndex: 0=LF, 1=RF, 2=LR, 3=RR. Empty string if not enough samples.
-inline std::string getDamperRecommendation(const VelocityHistogram& h, int cornerIndex, ReportLanguage language) {
+// Human-readable damper recommendation for one wheel station (localized).
+// wheelIndex: 0=LF, 1=RF, 2=LR, 3=RR. Empty string if not enough samples.
+inline std::string getDamperRecommendation(const VelocityHistogram& h, int wheelIndex, ReportLanguage language) {
     static const char* enLabels[4] = { "FL", "FR", "RL", "RR" };
     static const char* frLabels[4] = { "FL", "FR", "RL", "RR" }; // same codes as the graph, both languages
-    if (cornerIndex < 0 || cornerIndex > 3) return std::string();
+    if (wheelIndex < 0 || wheelIndex > 3) return std::string();
     DamperZoneReport report = detail::evaluateDamperZones(h, language);
     if (!report.hasData) return std::string();
-    const char* label = (language == ReportLanguage::French) ? frLabels[cornerIndex] : enLabels[cornerIndex];
+    const char* label = (language == ReportLanguage::French) ? frLabels[wheelIndex] : enLabels[wheelIndex];
     return std::string(label) + " — " + report.text;
 }
 
-// Pick the best velocity histogram for a corner: prefer the direct
+// Pick the best velocity histogram for a wheel station: prefer the direct
 // suspension-velocity channel when it has data, otherwise fall back to
 // the travel-derivative histogram. Mirrors the display logic in MotecSetupForm.
-inline const VelocityHistogram& pickDamperHistogram(const LapStats& lap, int cornerIndex) {
-    switch (cornerIndex) {
+inline const VelocityHistogram& pickDamperHistogram(const LapStats& lap, int wheelIndex) {
+    switch (wheelIndex) {
         case 0: return lap.suspVelLF.totalCount > 0 ? lap.suspVelLF : lap.damperLF.histogram;
         case 1: return lap.suspVelRF.totalCount > 0 ? lap.suspVelRF : lap.damperRF.histogram;
         case 2: return lap.suspVelLR.totalCount > 0 ? lap.suspVelLR : lap.damperLR.histogram;

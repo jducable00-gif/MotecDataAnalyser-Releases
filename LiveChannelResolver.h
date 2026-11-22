@@ -41,7 +41,7 @@ namespace LiveChannel {
 typedef void (*ValueSink)(LapStats& lap, double v);
 
 // Optional second sink used by PMR (Phase 3): records suspension travel with its
-// timestamp so DamperCornerStats can derive shaft velocity (dTravel/dt). Null for
+// timestamp so DamperWheelStats can derive shaft velocity (dTravel/dt). Null for
 // every other channel and simulator; the feed loop calls it only when present.
 typedef void (*DamperSampleSink)(LapStats& lap, double v, double timeSeconds);
 

@@ -538,7 +538,7 @@ public:
 // ============================================================================
 // Detector #6 — Damper Asymmetry (symptoms: damper_asymmetry_bump + damper_asymmetry_rebound)
 // Consumes pre-computed DataProvider values from Phase 0 (DamperAsymmetryFront/Rear).
-// Does NOT recode the existing detail::evaluateDamperCorner() logic.
+// Does NOT recode the existing detail::evaluateDamperWheel() logic.
 // ============================================================================
 class DamperAsymmetryRule : public DiagnosticRule {
 public:
