@@ -535,14 +535,16 @@ static void testVehicleDb() {
     // H6: CG data parsing (CgRangeData). The DB stores fixed scalar values only;
     // the generator rejects object-form ranges, so all cars have hasFixedValue=true.
     if (found) {
+        // Les valeurs attendues viennent de data/reference/ams2_vehicles_db.json
+        // (physics.chassis) : CGRightRange 0.5, CGRearRange 0.56 pour cette voiture.
         const CgRangeData& cgRt = alpine.chassis.cgRight;
         CHECK(cgRt.present);
         CHECK(!cgRt.isAdjustable());                 // scalaire => fixe
-        CHECK(std::fabs(cgRt.valueM() - 0.56f) < 1e-6f);   // CGRightRange: ~0.56 (float precision)
+        CHECK(std::fabs(cgRt.valueM() - 0.5f) < 1e-6f);    // CGRightRange: 0.5 (centrage lateral)
 
         const CgRangeData& cgRe = alpine.chassis.cgRear;
         CHECK(!cgRe.isAdjustable());                 // scalaire => fixe
-        CHECK(std::fabs(cgRe.valueM() - 0.5f) < 1e-6f);   // CGRearRange: ~0.5 (float precision)
+        CHECK(std::fabs(cgRe.valueM() - 0.56f) < 1e-6f);   // CGRearRange: 0.56 (bias arriere)
     }
 
     // Stock USA Gen1 : fixed scalar CG values from the DB row.

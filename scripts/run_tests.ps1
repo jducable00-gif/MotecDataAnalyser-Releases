@@ -102,13 +102,23 @@ function Write-BatFile([string]$Path, [string[]]$Lines) {
 function Run-BatBounded([string]$Bat, [string]$LogPath, [int]$TimeoutSec) {
     # Runs a .bat file; the bat itself redirects its output to $LogPath (see Test-*Harness).
     foreach ($f in @($LogPath, $LogPath + ".err")) { if (Test-Path -LiteralPath $f) { Remove-Item -LiteralPath $f -Force } }
+    $p = $null
     try {
-        # Redirection lives INSIDE the .bat file. Do NOT pass ">" / "2>" through Start-Process's
-        # ArgumentList: PS quotes any argument containing a special character, so cmd.exe receives
+        # Redirection lives INSIDE the .bat file. Do NOT pass ">" / "2>" through the argument
+        # string: PS quotes any argument containing a special character, so cmd.exe receives
         # literal '>C:\...' text instead of redirection (observed: empty logs + bogus exit codes).
-        $p = Start-Process -FilePath "cmd.exe" `
-               -ArgumentList @("/c", '"' + $Bat + '"') `
-               -WorkingDirectory (Split-Path $Bat) -NoNewWindow -PassThru
+        #
+        # Start-Process -PassThru is deliberately NOT used: its handle cannot read .ExitCode once
+        # the child has exited (it returns empty), and [int]'' silently becomes 0 -- which made
+        # EVERY harness report PASS even when its assertions failed. ProcessStartInfo/Process.Start
+        # keeps the exit status readable after WaitForExit.
+        $si = New-Object System.Diagnostics.ProcessStartInfo
+        $si.FileName        = "cmd.exe"
+        $si.Arguments       = '/c "' + $Bat + '"'
+        $si.WorkingDirectory = Split-Path $Bat
+        $si.UseShellExecute = $false
+        $si.CreateNoWindow  = $true
+        $p = [System.Diagnostics.Process]::Start($si)
     } catch {
         Add-Content -LiteralPath $LogPath -Value ("ERROR: " + $_.Exception.Message)
         return 1200
@@ -116,10 +126,17 @@ function Run-BatBounded([string]$Bat, [string]$LogPath, [int]$TimeoutSec) {
     if (-not (Test-WaitForExit $p $TimeoutSec)) { Stop-ProcessTree $p.Id; return "timeout" }
     Start-Sleep -Milliseconds 50   # let redirected stdout flush before we read it
     try {
-        return [int]$p.ExitCode    # process exit code, or the string "timeout"
+        $code = $p.ExitCode
+        if ($null -eq $code) {
+            Add-Content -LiteralPath $LogPath -Value "ERROR: exit code unavailable"
+            return 1202
+        }
+        return [int]$code          # process exit code, or the string "timeout"
     } catch {
         Add-Content -LiteralPath $LogPath -Value ("ERROR: reading ExitCode failed: " + $_.Exception.Message)
         return 1201
+    } finally {
+        if ($p) { $p.Dispose() }
     }
 }
 
