@@ -14,6 +14,7 @@
 #                       data\samples\, samples\ or the repo root (data/ is gitignored)
 #   tablet_server       binds 127.0.0.1:18765 briefly, stops itself
 #   comparison_engine   diagnostic engine + legacy rule non-regression suite
+#   front_understeer_units  FrontUndersteerRule evidence-unit regression (P1-1)
 #
 # Pure ASCII on purpose (PowerShell 5.1 reads BOM-less .ps1 as cp1252).
 # Exit code: 0 = all built and passed; 1 = at least one build/test failure.
@@ -79,6 +80,12 @@ $HARNESS = @(
     # MotecSetupAnalyzer.h), so nothing but the test TU is compiled; this harness owns g_thresholds.
     @{ Name="corner_analysis";   Exe="test_corner_analysis.exe";
         Args=@("-I..","-o","test_corner_analysis.exe", "test_corner_analysis.cpp", "rtl.lib") },
+    # P1-1 regression: FrontUndersteerRule lateral-G evidence units. Drives one
+    # detector straight off a hand-built DataProvider, so only RuleConfig.cpp is
+    # needed (rankCauses -> RuleConfig::instance()); this harness owns g_thresholds.
+    @{ Name="front_understeer_units"; Exe="test_front_understeer_units.exe";
+        Args=@("-I..","-o","test_front_understeer_units.exe", "..\RuleConfig.cpp",
+              "test_front_understeer_units.cpp", "rtl.lib") },
     # Stage 2a spec 13.1 acceptance on a real session file. Needs the parser TU set
     # (same as report_json); g_thresholds comes from analyze_motec_setup.cpp.
     @{ Name="corner_realfile";   Exe="test_corner_realfile.exe"; NeedsDataFile=$true; TakesSample=$true;

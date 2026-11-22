@@ -216,7 +216,9 @@ public:
                  pct(understeerPctEntry), phaseName.c_str());
         f.evidence.push_back(std::string(buf));
 
-        snprintf(buf, sizeof(buf), tr("Lateral G mean %.2f g", "Accélération latérale moyenne %.2f g").c_str(), std::abs(latG) / 9.81);
+        // latG vient de lap.latG, deja exprime en g (conversionForChannel divise m/s2
+        // par 9.80665 a l'import) : le diviser encore donnerait un chiffre ~9.8x trop petit.
+        snprintf(buf, sizeof(buf), tr("Lateral G mean %.2f g", "Accélération latérale moyenne %.2f g").c_str(), std::abs(latG));
         f.evidence.push_back(std::string(buf));
 
         if (provider.hasValue(AnalysisAlias::SteerYawCorrelation)) {
