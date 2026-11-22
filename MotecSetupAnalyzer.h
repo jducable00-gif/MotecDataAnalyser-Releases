@@ -1569,6 +1569,15 @@ struct LapStats {
     std::string vehicleName;
     std::string trackName;
 
+    // Track identity for corner pooling (spec 5.3.1). trackId is derived from
+    // the free-text trackName on demand so it can never go stale when a new
+    // assignment site appears; it is "" for placeholders like "Unknown
+    // circuit", which must never be used as a pooling key. layoutId is a
+    // geometric fingerprint filled in by the corner segmenter and stays empty
+    // until position data is available.
+    std::string trackId() const { return normaliseTrackId(trackName); }
+    std::string layoutId;
+
     // Core driving channels
     StatSummary speed;
     StatSummary throttle;

@@ -164,6 +164,7 @@ LapStats averageSelectedLaps(const std::vector<const LapStats*>& selected) {
     average.driverName  = selected[0]->driverName;
     average.vehicleName = selected[0]->vehicleName;
     average.trackName   = selected[0]->trackName;
+    average.layoutId    = selected[0]->layoutId;   // geometric fingerprint; trackId() derives from trackName
 
     // Prediction: per-lap rate accumulators (mean of first→last deltas across laps).
     DeltaAccum accFuel, accTyreLF, accTyreRF, accTyreLR, accTyreRR;
