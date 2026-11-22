@@ -208,6 +208,9 @@
         <CppCompile Include="analyze_motec_setup.cpp">
             <BuildOrder>3</BuildOrder>
         </CppCompile>
+        <None Include="CornerAnalysis.h">
+            <BuildOrder>42</BuildOrder>
+        </None>
         <CppCompile Include="HttpServer.cpp">
             <DependentOn>HttpServer.h</DependentOn>
             <BuildOrder>21</BuildOrder>

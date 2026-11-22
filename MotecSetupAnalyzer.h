@@ -1550,6 +1550,11 @@ enum class RideHeightUnit {
     Centimeters
 };
 
+// Track-corner types (Stage 2a). Included here rather than at the top of this
+// header because CornerAnalysis.h needs StatSummary / PhaseAccumulator /
+// DamperWheelStats / kDrivingPhaseCount, and LapStats below holds the corners.
+#include "CornerAnalysis.h"
+
 // ===============================
 // LapStats (blind? + coh?rent MoTeC)
 // ===============================
@@ -1678,6 +1683,13 @@ struct LapStats {
     DrivingPhase currentPhase = DrivingPhase::Unknown;   // previous frame's verdict — used by ExitReThrottle ("out of MidCorner")
     double previousPhaseSpeedKmh = std::numeric_limits<double>::quiet_NaN();  // NaN until the first finite speed arrives
     bool phaseHasPreviousSpeed = false;
+
+    // Track-corner segmentation (Stage 2a). Populated only when
+    // g_thresholds.cornerEnabled is on; empty otherwise, which keeps the
+    // report byte-identical to pre-Stage-2 output (spec §12.1).
+    std::vector<CornerStats> corners;
+    CornerTier cornerTierUsed = CornerTier::CharacterBucket;
+    bool cornersAvailable() const { return !corners.empty(); }
 
     // Aero
     StatSummary aeroHeight0;
