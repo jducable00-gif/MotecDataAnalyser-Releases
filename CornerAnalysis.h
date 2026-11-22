@@ -151,6 +151,68 @@ struct CornerKey {
 };
 
 // ============================================================================
+// LapGeometry - what a lap accumulates from the position channels.
+//
+// Deliberately keeps only running totals: Stage 2 does not retain raw samples
+// (spec 5.4 item 4). Feeds the layout fingerprint (spec 5.3.1 item 2) and the
+// Tier 1 corner ordering.
+//
+// Axis assumption: arc length is the full 3D distance (so elevation counts,
+// which also helps separate layouts), and the start/finish heading is measured
+// in the X/Z plane. If a profile ever turns out not to use X/Z as the ground
+// plane, the heading bucket changes but stays *consistent* for that profile -
+// and the fingerprint is only ever compared against itself across sessions of
+// the same simulator, so a stable-but-arbitrary axis choice is harmless.
+// ============================================================================
+struct LapGeometry {
+    bool hasXyz = false;              // at least one finite XYZ triple was seen
+    bool hasGps = false;              // at least one finite lat/lon pair was seen
+    double arcLengthM = 0.0;          // sum of sample-to-sample 3D distance
+    double startHeadingDeg = std::numeric_limits<double>::quiet_NaN();
+    std::size_t xyzSampleCount = 0;
+    std::size_t gpsSampleCount = 0;
+
+    // Pass the position in metres; any component that is absent must be NaN.
+    void addXyz(double x, double y, double z) {
+        if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z)) return;
+        hasXyz = true;
+        ++xyzSampleCount;
+        if (!prevHas_) {
+            prevX_ = x; prevY_ = y; prevZ_ = z;
+            prevHas_ = true;
+            return;
+        }
+        const double dx = x - prevX_, dy = y - prevY_, dz = z - prevZ_;
+        arcLengthM += std::sqrt(dx * dx + dy * dy + dz * dz);
+        // Heading comes from the first segment with real movement in the X/Z
+        // plane; a stationary car at the start would give a meaningless angle.
+        if (!std::isfinite(startHeadingDeg) && (dx * dx + dz * dz) > 1e-6)
+            startHeadingDeg = std::atan2(dz, dx) * 57.29577951308232;
+        prevX_ = x; prevY_ = y; prevZ_ = z;
+    }
+
+    // GPS is recorded for coverage only. Arc length and heading come from XYZ:
+    // every profile that exposes GPS in a file also exposes Position X/Y/Z, so
+    // a second lat/lon integration path would never run and could not be
+    // tested against real data.
+    void addGps(double latDeg, double lonDeg) {
+        if (!std::isfinite(latDeg) || !std::isfinite(lonDeg)) return;
+        hasGps = true;
+        ++gpsSampleCount;
+    }
+
+    // True when there is enough geometry to derive a layoutId.
+    bool layoutFingerprintUsable() const {
+        return hasXyz && xyzSampleCount >= 2 && arcLengthM > 0.0 &&
+               std::isfinite(startHeadingDeg);
+    }
+
+private:
+    double prevX_ = 0.0, prevY_ = 0.0, prevZ_ = 0.0;
+    bool prevHas_ = false;
+};
+
+// ============================================================================
 // StatSummary pooling.
 // StatSummary is sum/min/max/count only (no stddev), so min/max must be guarded
 // on the source being non-empty or an empty source would poison the extremes.

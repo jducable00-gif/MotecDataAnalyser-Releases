@@ -198,7 +198,16 @@ enum ChannelDispatch {
     CH_BRAKE_BIAS_SETTING,
     CH_TCS_ACTIVE,
     CH_ABS_ACTIVE,
-    CH_LAP_BEACON
+    CH_LAP_BEACON,
+    // Track position / progression (Stage 2a, spec 5.4 item 1). These feed the
+    // corner segmenter; nothing else consumes them.
+    CH_POSITION_X,
+    CH_POSITION_Y,
+    CH_POSITION_Z,
+    CH_GPS_LAT,
+    CH_GPS_LON,
+    CH_LAP_DISTANCE,
+    CH_ODOMETER_KM
 };
 
 static ChannelDispatch dispatchForChannel(const std::string& key, ChannelProfile profile) {
@@ -231,7 +240,15 @@ static ChannelDispatch dispatchForChannel(const std::string& key, ChannelProfile
         {"TYRE_TAIR_LF", CH_TYRE_TAIR_LF}, {"TYRE_TAIR_RF", CH_TYRE_TAIR_RF}, {"TYRE_TAIR_LR", CH_TYRE_TAIR_LR},
         {"TYRE_TAIR_RR", CH_TYRE_TAIR_RR}, {"SUSP_VEL_LF", CH_SUSP_VEL_LF}, {"SUSP_VEL_RF", CH_SUSP_VEL_RF},
         {"SUSP_VEL_LR", CH_SUSP_VEL_LR}, {"SUSP_VEL_RR", CH_SUSP_VEL_RR}, {"BRAKE_BIAS_SETTING", CH_BRAKE_BIAS_SETTING},
-        {"TCS_ACTIVE", CH_TCS_ACTIVE}, {"ABS_ACTIVE", CH_ABS_ACTIVE}, {"LAP_BEACON", CH_LAP_BEACON}
+        {"TCS_ACTIVE", CH_TCS_ACTIVE}, {"ABS_ACTIVE", CH_ABS_ACTIVE}, {"LAP_BEACON", CH_LAP_BEACON},
+        // Track position / progression. Keys are what normalizeChannelName()
+        // produces from the simulator's own channel names ("Position X" ->
+        // POSITION_X, "GPS Latitude" -> GPS_LATITUDE), so no mapping.json alias
+        // is needed for these to resolve.
+        {"POSITION_X", CH_POSITION_X}, {"POSITION_Y", CH_POSITION_Y}, {"POSITION_Z", CH_POSITION_Z},
+        {"GPS_LATITUDE", CH_GPS_LAT}, {"GPS_LONGITUDE", CH_GPS_LON},
+        {"LAP_DISTANCE", CH_LAP_DISTANCE}, {"CURRENT_LAP_DISTANCE", CH_LAP_DISTANCE},
+        {"ODOMETER", CH_ODOMETER_KM}, {"ODOMETER_KM", CH_ODOMETER_KM}
     };
 
     auto it = dispatchMap.find(key);
@@ -410,6 +427,13 @@ bool parseMotecLd(const std::string& path,
         double suspensionFrontRight = std::numeric_limits<double>::quiet_NaN();
         double suspensionRearLeft = std::numeric_limits<double>::quiet_NaN();
         double suspensionRearRight = std::numeric_limits<double>::quiet_NaN();
+        double samplePosX = std::numeric_limits<double>::quiet_NaN();
+        double samplePosY = std::numeric_limits<double>::quiet_NaN();
+        double samplePosZ = std::numeric_limits<double>::quiet_NaN();
+        double sampleGpsLat = std::numeric_limits<double>::quiet_NaN();
+        double sampleGpsLon = std::numeric_limits<double>::quiet_NaN();
+        double sampleLapDistance = std::numeric_limits<double>::quiet_NaN();
+        double sampleOdometerKm = std::numeric_limits<double>::quiet_NaN();
 
         for (size_t i = 0; i < columns.size(); ++i) {
             const auto& values = columns[i].values;
@@ -507,6 +531,13 @@ bool parseMotecLd(const std::string& path,
                 case CH_TCS_ACTIVE: currentLap.tcsActive.add(value); break;
                 case CH_ABS_ACTIVE: currentLap.absActive.add(value); break;
                 case CH_LAP_BEACON: beacon = value; break;
+                case CH_POSITION_X: samplePosX = value; break;
+                case CH_POSITION_Y: samplePosY = value; break;
+                case CH_POSITION_Z: samplePosZ = value; break;
+                case CH_GPS_LAT: sampleGpsLat = value; break;
+                case CH_GPS_LON: sampleGpsLon = value; break;
+                case CH_LAP_DISTANCE: sampleLapDistance = value; break;
+                case CH_ODOMETER_KM: sampleOdometerKm = value; break;
                 case CH_NONE:
                 default: break;
             }
@@ -521,6 +552,17 @@ bool parseMotecLd(const std::string& path,
         }
         currentLap.addHandlingSample(sampleSteer, sampleYaw, sampleLatG, sampleLongG,
                                      sampleBrake, sampleThrottle, suspensionAsymmetry, sampleSpeed);
+
+        // Track geometry for corner segmentation. Cheap: one distance per row,
+        // no storage growth (spec 12.2).
+        currentLap.geometry.addXyz(samplePosX, samplePosY, samplePosZ);
+        currentLap.geometry.addGps(sampleGpsLat, sampleGpsLon);
+        if (std::isfinite(sampleLapDistance) && sampleLapDistance > currentLap.lapDistanceMaxM)
+            currentLap.lapDistanceMaxM = sampleLapDistance;
+        if (std::isfinite(sampleOdometerKm)) {
+            if (!std::isfinite(currentLap.odometerStartKm)) currentLap.odometerStartKm = sampleOdometerKm;
+            currentLap.odometerEndKm = sampleOdometerKm;
+        }
 
         previousTime = timeValue;
         previousBeacon = beacon;

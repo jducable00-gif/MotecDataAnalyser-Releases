@@ -1578,6 +1578,25 @@ struct LapStats {
     std::string trackId() const { return normaliseTrackId(trackName); }
     std::string layoutId;
 
+    // Position / progression channels (spec 5.4 item 1). Only the derived
+    // geometry is kept - no raw sample retention (spec 5.4 item 4).
+    LapGeometry geometry;
+    double lapDistanceMaxM = std::numeric_limits<double>::quiet_NaN();
+    double odometerStartKm = std::numeric_limits<double>::quiet_NaN();
+    double odometerEndKm   = std::numeric_limits<double>::quiet_NaN();
+
+    // Best available lap arc length in metres: the XYZ polyline when present,
+    // otherwise the odometer delta (which is what AC EVO file import has, since
+    // it exposes no position channel at all). NaN when neither is available.
+    double lapArcLengthM() const {
+        if (geometry.arcLengthM > 0.0) return geometry.arcLengthM;
+        if (std::isfinite(odometerStartKm) && std::isfinite(odometerEndKm) &&
+            odometerEndKm > odometerStartKm)
+            return (odometerEndKm - odometerStartKm) * 1000.0;
+        if (std::isfinite(lapDistanceMaxM) && lapDistanceMaxM > 0.0) return lapDistanceMaxM;
+        return std::numeric_limits<double>::quiet_NaN();
+    }
+
     // Core driving channels
     StatSummary speed;
     StatSummary throttle;
