@@ -20,6 +20,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -126,16 +129,16 @@ public:
                 k.trackId       = trackId_;
                 k.layoutId      = layout;
                 k.sequenceIndex = static_cast<int>(i) + 1;
-                k.apexX         = drafts[i].apexX;
-                k.apexZ         = drafts[i].apexZ;
                 k.tier          = CornerTier::Geometric;
-                k.cls           = classOf(drafts[i].stats);
+                // k.cls stays Unknown on purpose: the character bucket is a
+                // measurement, not identity, and buildCornerEvidence() derives
+                // it from the pooled data. apexArcM was set by buildDraft().
                 r.corners.push_back(drafts[i].stats);
             }
         } else {
             // Tier 3: merge runs into one entry per corner character. Keying on
-            // the class (sequenceIndex -1, zero apex, per spec 5.3) is what
-            // makes CornerStats::merge() accept them.
+            // the class (sequenceIndex -1, per spec 5.3) is what makes
+            // CornerStats::merge() accept them.
             for (size_t i = 0; i < drafts.size(); ++i) {
                 CornerStats& c = drafts[i].stats;
                 c.key.trackId = trackId_;
@@ -171,12 +174,11 @@ private:
         double arcFromStart = 0.0;
     };
 
-    // CornerStats plus the apex position the caller needs for the key. Apex
-    // position is deliberately NOT stored in CornerStats (spec 5.3 keeps it in
-    // CornerKey only), so it lives here.
+    // CornerStats plus the apex position the caller needs. The apex's along-lap
+    // arc position is deliberately NOT in the key (spec 5.3.1) - it lives on
+    // CornerStats::apexArcM, where poolCorners() can compare it.
     struct Draft {
         CornerStats stats;
-        int    apexX = 0, apexZ = 0;
         double arcFromStart = 0.0;
     };
 
@@ -193,23 +195,43 @@ private:
 
     static double sq(double v) { return v * v; }
 
-    // A corner is a run of |latG| > cornerLatGMin. A dip below the threshold
-    // shorter than cornerMergeGapSec does not end the run (sensor chatter, a
-    // brief lift); a longer dip does. endSec only advances while above the
-    // threshold, so a run never includes trailing below-threshold samples.
+    // Segmentation is peak-based, not threshold-crossing based.
+    //
+    // A corner is a local maximum of the smoothed |latG| trace. Threshold
+    // crossing cannot work here: between two adjacent corners the trace sits
+    // within a few hundredths of the threshold, so whether they read as one run
+    // or two flips from lap to lap, and a merged run's apex then lands between
+    // the two real corners. Measured on a real AMS2 file, that made the number
+    // of detected corners vary from 7 to 14 on a 14-corner lap, which no amount
+    // of matching tolerance can recover. The corner count is now the number of
+    // peaks, which does not depend on where the trace happens to sit between
+    // them.
+    //
+    // Steps: smooth |latG| over cornerSmoothSec so plateau noise cannot create
+    // peaks; take local maxima (a plateau yields one, at its centroid); drop
+    // peaks below cornerLatGMin; merge peaks that are closer than
+    // cornerMergeGapSec in time, or whose separating saddle is less than
+    // cornerPeakProminenceMin below the smaller peak (same physical corner);
+    // finally give each peak a run whose edges are the saddles shared with its
+    // neighbouring peaks, walked inward to cornerLatGReleaseMin.
     std::vector<Run> detectRuns() const {
         std::vector<Run> runs;
+        const size_t n = buf_.size();
+        if (n < 2) return runs;
+
         const double thr = g_thresholds.cornerLatGMin;
         if (!std::isfinite(thr) || thr <= 0.0) return runs;
+        double rel = g_thresholds.cornerLatGReleaseMin;
+        if (!std::isfinite(rel) || rel <= 0.0 || rel >= thr) rel = thr;
 
         // Cumulative arc length per sample, for corner ordering. Computed once
         // here so finalize() stays linear in the number of samples (spec 12.2).
-        std::vector<double> cumArc(buf_.size(), 0.0);
+        std::vector<double> cumArc(n, 0.0);
         if (positionValid_) {
             double arc = 0.0;
             bool   havePrev = false;
             double px = 0.0, py = 0.0, pz = 0.0;
-            for (size_t i = 0; i < buf_.size(); ++i) {
+            for (size_t i = 0; i < n; ++i) {
                 const CornerSample& s = buf_[i];
                 if (std::isfinite(s.x) && std::isfinite(s.y) && std::isfinite(s.z)) {
                     if (havePrev)
@@ -221,30 +243,141 @@ private:
             }
         }
 
-        bool inRun = false;
-        Run  current;
-        for (size_t i = 0; i < buf_.size(); ++i) {
-            const double g = buf_[i].latG;
-            if (!std::isfinite(g)) continue;   // unclassifiable: neither opens nor closes
+        // --- 1. smoothed |latG| -------------------------------------------------
+        // A moving average, NaN-aware: a missing sample must not poison the
+        // window, and a window with no finite sample stays NaN.
+        std::vector<double> sm(n, NAN);
+        {
+            double dt = 0.0;
+            double span = 0.0;
+            int    gaps = 0;
+            double prev = NAN;
+            for (size_t i = 0; i < n; ++i) {
+                if (!std::isfinite(buf_[i].tSec)) continue;
+                if (std::isfinite(prev)) { span += buf_[i].tSec - prev; ++gaps; }
+                prev = buf_[i].tSec;
+            }
+            if (gaps > 0 && span > 0.0) dt = span / gaps;
+            size_t w = 0;
+            if (std::isfinite(dt) && dt > 0.0 &&
+                std::isfinite(g_thresholds.cornerSmoothSec)) {
+                // cornerSmoothSec is the TOTAL window width, so half of it
+                // extends either side of the sample.
+                const double raw = g_thresholds.cornerSmoothSec / dt;
+                if (raw > 2.0) w = static_cast<size_t>(raw * 0.5 + 0.5);
+            }
+            if (w > 100) w = 100;   // bounded work (spec 12.2)
 
-            if (std::fabs(g) > thr) {
-                if (!inRun) {
-                    inRun = true;
-                    current    = Run();
-                    current.startSec     = buf_[i].tSec;
-                    current.first        = i;
-                    current.arcFromStart = cumArc[i];
+            for (size_t i = 0; i < n; ++i) {
+                const size_t lo = (i > w) ? (i - w) : 0;
+                const size_t hi = (n - 1 - i > w) ? (i + w) : (n - 1);
+                double sum = 0.0;
+                int    cnt = 0;
+                for (size_t j = lo; j <= hi; ++j) {
+                    const double g = buf_[j].latG;
+                    if (std::isfinite(g)) { sum += std::fabs(g); ++cnt; }
                 }
-                current.endSec = buf_[i].tSec;
-                current.last   = i;
-            } else if (inRun) {
-                if (buf_[i].tSec - current.endSec >= g_thresholds.cornerMergeGapSec) {
-                    if (keepRun(current)) runs.push_back(current);
-                    inRun = false;
+                if (cnt > 0) sm[i] = sum / cnt;
+            }
+        }
+
+        // --- 2. local maxima ----------------------------------------------------
+        // Slope-sign changes, so a flat top yields exactly one peak at its
+        // centroid rather than one per ripple. eps keeps float noise out.
+        std::vector<size_t> peaks;
+        {
+            const double eps = 1e-9;
+            int lastSign = 0;
+            for (size_t i = 1; i < n; ++i) {
+                if (!std::isfinite(sm[i]) || !std::isfinite(sm[i - 1])) continue;
+                const double d = sm[i] - sm[i - 1];
+                const int s = (d > eps) ? 1 : ((d < -eps) ? -1 : 0);
+                if (s == 0) continue;                       // flat: carry the slope
+                if (lastSign > 0 && s < 0) {
+                    size_t p = i - 1, back = 0;
+                    while (p > 0 && back < 200 && std::isfinite(sm[p - 1]) &&
+                           std::fabs(sm[p - 1] - sm[i - 1]) <= eps) { --p; ++back; }
+                    peaks.push_back(p + back / 2);
+                }
+                lastSign = s;
+            }
+        }
+
+        // --- 3. peaks that never reach the corner threshold are not corners -----
+        for (size_t k = 0; k < peaks.size();) {
+            if (!(sm[peaks[k]] >= thr)) peaks.erase(peaks.begin() + k);
+            else ++k;
+        }
+
+        // --- 4. merge peaks that are the same physical corner -------------------
+        // Two peaks are one corner unless the load between them drops by at
+        // least cornerPeakProminenceMin from the smaller peak, or they are less
+        // than cornerMergeGapSec apart in time.
+        {
+            double prom = g_thresholds.cornerPeakProminenceMin;
+            if (!std::isfinite(prom) || prom < 0.0) prom = 0.0;
+            bool merged = true;
+            while (merged && peaks.size() > 1) {
+                merged = false;
+                for (size_t k = 0; k + 1 < peaks.size(); ++k) {
+                    const size_t lo = peaks[k], hi = peaks[k + 1];
+                    double sv = sm[lo];
+                    for (size_t j = lo; j <= hi; ++j)
+                        if (std::isfinite(sm[j]) && sm[j] < sv) sv = sm[j];
+                    const double lower = (sm[lo] < sm[hi]) ? sm[lo] : sm[hi];
+                    bool tooClose = false;
+                    if (std::isfinite(g_thresholds.cornerMergeGapSec))
+                        tooClose = buf_[hi].tSec - buf_[lo].tSec
+                                 < g_thresholds.cornerMergeGapSec;
+                    if (tooClose || (lower - sv) < prom) {
+                        peaks.erase(peaks.begin() + (sm[lo] >= sm[hi] ? k + 1 : k));
+                        merged = true;
+                        break;
+                    }
                 }
             }
         }
-        if (inRun && keepRun(current)) runs.push_back(current);
+
+        // --- 5. one run per peak, bounded by the shared saddles -----------------
+        for (size_t k = 0; k < peaks.size(); ++k) {
+            const size_t pk = peaks[k];
+            size_t first, last;
+
+            if (k > 0) {
+                const size_t lo = peaks[k - 1];
+                size_t s = lo; double v = sm[lo];
+                for (size_t j = lo; j <= pk; ++j)
+                    if (std::isfinite(sm[j]) && sm[j] < v) { v = sm[j]; s = j; }
+                first = s;
+                while (first < pk && !(std::isfinite(sm[first]) && sm[first] >= rel)) ++first;
+            } else {
+                first = pk;
+                while (first > 0 && std::isfinite(sm[first - 1]) && sm[first - 1] >= rel)
+                    --first;
+            }
+
+            if (k + 1 < peaks.size()) {
+                const size_t hi = peaks[k + 1];
+                size_t s = pk; double v = sm[pk];
+                for (size_t j = pk; j <= hi; ++j)
+                    if (std::isfinite(sm[j]) && sm[j] < v) { v = sm[j]; s = j; }
+                last = s;
+                while (last > pk && !(std::isfinite(sm[last]) && sm[last] >= rel)) --last;
+            } else {
+                last = pk;
+                while (last + 1 < n && std::isfinite(sm[last + 1]) && sm[last + 1] >= rel)
+                    ++last;
+            }
+
+            if (last < first) continue;
+            Run r;
+            r.first        = first;
+            r.last         = last;
+            r.startSec     = buf_[first].tSec;
+            r.endSec       = buf_[last].tSec;
+            r.arcFromStart = cumArc[first];
+            if (keepRun(r)) runs.push_back(r);
+        }
         return runs;
     }
 
@@ -263,11 +396,52 @@ private:
         c.endTimeSec   = run.endSec;
         c.durationSec  = run.endSec - run.startSec;
 
+        // Apex: peak |latG| for the magnitude, but the CENTROID of the samples
+        // near that peak for the along-lap position. On a long corner the load
+        // plateaus, so the single max-latG sample lands in a different place
+        // every lap (measured up to 68 m of drift on T8 of a real AMS2 file),
+        // which broke cross-lap matching. Averaging the arc position of every
+        // sample within 90% of the peak is stable and still means "mid-corner".
         double apexAbsLatG = 0.0;
         double apexLatG    = NAN;
-        double apexX = NAN, apexZ = NAN;
+        double apexArcM    = NAN;
+        for (size_t i = run.first; i <= run.last; ++i) {
+            const double g = buf_[i].latG;
+            if (std::isfinite(g) && std::fabs(g) > apexAbsLatG) apexAbsLatG = std::fabs(g);
+        }
+        if (apexAbsLatG > 0.0) {
+            const double cut  = apexAbsLatG * 0.90;
+            double sumArc = 0.0, sumG = 0.0;
+            int    votes = 0;
+            double arcInRun = 0.0;
+            double px = 0.0, py = 0.0, pz = 0.0;
+            bool   havePrev = false;
+            for (size_t i = run.first; i <= run.last; ++i) {
+                const CornerSample& s = buf_[i];
+                if (std::isfinite(s.x) && std::isfinite(s.y) && std::isfinite(s.z)) {
+                    if (havePrev)
+                        arcInRun += std::sqrt(sq(s.x - px) + sq(s.y - py) + sq(s.z - pz));
+                    px = s.x; py = s.y; pz = s.z;
+                    havePrev = true;
+                }
+                const double g = s.latG;
+                if (std::isfinite(g) && std::fabs(g) >= cut) {
+                    sumArc += run.arcFromStart + arcInRun;
+                    sumG   += g;
+                    ++votes;
+                }
+            }
+            if (votes > 0) {
+                apexArcM = sumArc / votes;
+                // Report the signed peak, not the mean: the mean would shrink
+                // toward zero if a corner ever straddled a direction change.
+                apexLatG = (sumG >= 0.0) ? apexAbsLatG : -apexAbsLatG;
+            }
+        }
+
         int  leftVotes = 0, rightVotes = 0;
         bool haveArc = false;
+        double arcInRun = 0.0;
         double px = 0.0, py = 0.0, pz = 0.0;
         double lastSpeedKmh = NAN;
         const double steerMinCornering = g_thresholds.steerMinCornering;
@@ -276,12 +450,6 @@ private:
             const CornerSample& s = buf_[i];
             ++c.sampleCount;
 
-            if (std::isfinite(s.latG) && std::fabs(s.latG) > apexAbsLatG) {
-                apexAbsLatG = std::fabs(s.latG);
-                apexLatG    = s.latG;
-                apexX       = s.x;
-                apexZ       = s.z;
-            }
             if (std::isfinite(s.speedKmh)) {
                 if (!std::isfinite(c.minSpeedKmh) || s.speedKmh < c.minSpeedKmh)
                     c.minSpeedKmh = s.speedKmh;
@@ -323,6 +491,7 @@ private:
                 if (haveArc) {
                     const double seg = std::sqrt(sq(s.x - px) + sq(s.y - py) + sq(s.z - pz));
                     c.arcLengthM = std::isfinite(c.arcLengthM) ? c.arcLengthM + seg : seg;
+                    arcInRun    += seg;
                 }
                 px = s.x; py = s.y; pz = s.z;
                 haveArc = true;
@@ -340,10 +509,11 @@ private:
         if (leftVotes + rightVotes > 0) c.isLeftHander = leftVotes > rightVotes;
         else                             c.directionConflict = true;
 
-        if (std::isfinite(apexX) && std::isfinite(apexZ)) {
-            d.apexX = static_cast<int>(std::lround(apexX));
-            d.apexZ = static_cast<int>(std::lround(apexZ));
-        }
+        // Tier 3 has no position stream, so there is no along-lap position to
+        // report; leaving it NaN keeps "apexArcM is finite" equivalent to
+        // "geometric identity was available".
+        c.apexArcM = positionValid_ ? apexArcM
+                                    : std::numeric_limits<double>::quiet_NaN();
         d.arcFromStart = run.arcFromStart;
         return d;
     }

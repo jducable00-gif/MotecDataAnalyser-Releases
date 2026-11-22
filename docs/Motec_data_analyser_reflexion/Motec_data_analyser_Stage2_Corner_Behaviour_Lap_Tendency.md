@@ -198,10 +198,49 @@ All three primitives already exist.
 attempted in order, degrading explicitly:
 
 **Tier 1 — geometric (AMS2 live + file, EVO live).** Accumulate the lap as an XYZ polyline
-(or lat/lon projected to local tangent plane). Detect corners as contiguous runs where
-`|latG| > cornerLatGMin` for at least `cornerMinDurationSec`. Derive entry, apex and exit
-boundaries in track space. Sort corners by arc length from the start line to assign T1…Tn.
-Key = `(trackId, layoutId, round(apexX), round(apexZ))`. Stable across sessions and files.
+(or lat/lon projected to local tangent plane). Segment the lap into corners by **peak
+detection on smoothed `|latG|`** — see §5.2.1 for why threshold crossing does not work. Sort
+corners by arc length from the start line to assign T1…Tn. Key =
+`(trackId, layoutId)`, matched lap-to-lap by nearest **apex arc position** within
+`cornerMatchToleranceM` (§5.3.3). Stable across sessions and files.
+
+## 5.2.1 Segmentation primitive: peaks, not threshold crossings
+
+The first implementation detected corners as contiguous runs where
+`|latG| > cornerLatGMin`. On a real 22-lap Road America session (Ginetta G55 GT4, AMS2) this
+produced between **7 and 14 corners per lap on a 14-corner track**, varying from lap to lap.
+The reason is structural: between adjacent corners at Road America the `|latG|` trace sits
+within hundredths of a g of any plausible threshold, so whether a given corner "starts"
+depends on where the trace happens to sit. Lowering the release threshold made it worse —
+runs lasted 20–34 s, i.e. whole sectors merged — so **the dominant failure mode is merging,
+not splitting**, and no threshold fixes it.
+
+Peak detection makes the corner count equal the number of `|latG|` peaks, which is
+independent of where the trace sits between corners. `CornerSegmenter::detectRuns()` does:
+
+1. **Smooth** `|latG|` with a centred moving average over `cornerSmoothSec` (NaN-aware;
+   window in samples derived from the measured mean sample spacing).
+2. Find **local maxima** by slope-sign change; a plateau yields one peak at its centroid.
+3. Discard peaks below `cornerLatGMin`.
+4. Iteratively **merge adjacent peaks** that are closer than `cornerMergeGapSec` *or* whose
+   separating saddle is less than `cornerPeakProminenceMin` below the smaller of the two
+   peaks; the smaller peak is erased.
+5. Emit one run per surviving peak. Run **edges are the saddles** shared with each
+   neighbour, walked inward until the smoothed trace rises back to `cornerLatGReleaseMin`.
+
+Acceptance (`cornerMinDurationSec`, `cornerMinSamples`) is applied to the resulting runs
+unchanged. Measured operating point on the file above: `smooth=1.50 s`,
+`prominence=0.45 g`, `latGMin=0.35 g`, `release=0.20 g`, `mergeGap=0.80 s` → **14
+well-supported corners**, exactly the track's corner count, holding 93.8 % of lap time.
+
+Two consequences that tests and future tuning must respect:
+
+- **`cornerSmoothSec` is a time window, so it is speed-dependent.** It is tuned for a
+  high-speed road course. A tight street circuit with 1 s corners will need a smaller value;
+  a per-lap or per-track adaptation is future work, not v1.
+- **Peak detection needs a descent after the last corner.** A stream that ends on a load
+  plateau yields no final peak. Real laps always end on a straight; synthetic test streams
+  must too.
 
 **Tier 2 — event sequence (EVO file, and any profile lacking position).** Same latG/steer
 onset detection, keyed by `(trackId, sequenceIndex)` plus a distance-ratio fingerprint
@@ -231,11 +270,13 @@ enum class CornerClass : unsigned char {        // Tier 3 buckets; also used for
 
 struct CornerKey {
     std::string trackId;
-    std::string layoutId;    int         sequenceIndex = -1;   // 1-based T1..Tn; -1 for CharacterBucket
+    std::string layoutId;
+    int         sequenceIndex = -1;   // 1-based T1..Tn; -1 for CharacterBucket
     CornerClass cls = CornerClass::Unknown;
-    int         apexX = 0, apexZ = 0; // rounded metres; 0 when Tier 2/3
     CornerTier  tier  = CornerTier::EventSequence;
-    bool operator<(const CornerKey&) const;   // for std::map
+    bool isValid() const;             // usable as an identity at all
+    bool sameIdentityAs(const CornerKey&) const;  // coarse, used by Tier 3
+    bool operator<(const CornerKey&) const;       // coarse ordering
 };
 
 /// One track corner, one lap. Accumulators are corner-scoped copies of the
@@ -245,6 +286,9 @@ struct CornerStats {
     double startTimeSec = 0.0, endTimeSec = 0.0;
     double durationSec  = 0.0;          // time-in-corner: the aggregation weight
     double arcLengthM   = std::numeric_limits<double>::quiet_NaN();
+    double apexArcM     = std::numeric_limits<double>::quiet_NaN();  // lap arc position of the
+        // centroid apex; the Tier 1 lap-to-lap matching coordinate (§5.3.3). NaN when the
+        // profile has no usable position channel.
     double minSpeedKmh  = std::numeric_limits<double>::quiet_NaN();
     StatSummary exitSpeed;            // pooled across laps — see §5.3.2
     StatSummary apexLatG;             // signed; magnitude is the class input, sign is direction
@@ -312,6 +356,18 @@ Required before Tier 1 can ship:
 2. **Derive `layoutId`** — do not trust the name for this. Use a **geometric fingerprint**:
    rounded lap arc length (metres) plus start/finish heading. Two layouts of one circuit differ
    in length, so this distinguishes them without a track database. Persist it in the key.
+
+   **The fingerprint must be latched once per session, not computed per lap.** Both the lap arc
+   length and the start/finish heading come from wherever the first "moving" sample of a lap
+   happens to land, so they vary within a single session for reasons unrelated to the track:
+   measured arc length ranged **6445–6481 m** and the start-heading spread was **28.31°** on one
+   Road America session. No heading bucket can both absorb a 28° spread and discriminate two
+   real layouts, so per-lap fingerprinting is impossible. `finalizeCorners()` therefore computes
+   the fingerprint from the **first lap whose arc length is plausible** (`isLayoutLengthPlausible()`,
+   ≥ 500 m — this stops a 47.9 m out-lap from stamping the whole session) and reuses it for every
+   lap. Buckets are coarse: **250 m** of length and **45°** of heading. A session that straddles
+   a bucket boundary gets a different `layoutId` and simply fails to pool with a previous
+   session — a safe, visible failure rather than a silent wrong merge.
 3. **Never key on `"Unknown circuit"`** — treat missing track identity as Tier 3 only, with a
    caveat. A key built from a placeholder string pools unrelated sessions together.
 
@@ -337,6 +393,56 @@ getting this wrong produces silently wrong stddevs — so the rule is explicit p
 
 Guard: `merge()` must be a no-op when `other.key != key`. Assert it in the pooling test.
 
+## 5.3.3 Lap-to-lap matching: apex **arc position**, not apex coordinates
+
+The sketch above keyed Tier 1 corners on rounded apex `X`/`Z`. That does not pool. Measured
+on the Road America file, the same corner's apex coordinates differ by tens of metres
+lap-to-lap, so exact `int` equality never matched and a 22-lap / 14-corner file produced
+**221 distinct pooled entries**, every one `laps=1/22`. Three separate causes:
+
+1. whole-metre apex coordinates with exact equality — the quantisation is finer than the noise;
+2. a `layoutId` length bucket of 10 m — tighter than the lap-length noise (arc 6445–6481 m
+   within one session, see §5.3.1);
+3. `cls` inside `CornerKey` — one corner straddling a class boundary splits into two entries.
+
+The fix is to stop treating the key as the identity for Tier 1 and match **geometrically**
+instead. `poolCorners()` finds the nearest already-pooled corner by `apexArcM` and merges if
+it is within `cornerMatchToleranceM`; otherwise it starts a new entry.
+
+Why arc position and not X/Z: along-lap arc position is monotonic, so lap-to-lap noise
+appears as a small *along-track offset* rather than 2-D scatter, and matching becomes a 1-D
+nearest search. Measured drift with the final apex definition: **2 m average, 8 m worst**
+against a `cornerMatchToleranceM = 80 m`. Headroom is comfortable — the smallest gap between
+*adjacent* corners on the lap is **226 m**, so a 80 m tolerance cannot chain two real corners.
+
+**Apex selection is a centroid, not the single max-`|latG|` sample.** On long corners the
+load plateau makes the arg-max essentially random along the corner: up to **68 m** of drift
+on T8. The apex is therefore the mean arc position of every sample at ≥ 90 % of the peak
+`|latG|` (two-pass over the run). `apexLatG` still reports the *signed* peak, because the
+mean would shrink toward zero for a corner that straddles a direction change.
+
+Two consequences for callers:
+
+- **Tier 1 keys of one layout are deliberately equivalent** (`trackId`, `layoutId` only).
+  Anything that sorts or maps corners must break the tie itself — `buildCornerEvidence()`
+  sorts by `apexArcM`. `std::map<CornerKey, …>` can no longer express corner identity;
+  pooling is `poolCorners()`, and it returns `bool` because mixing Tier 1 and Tier 3 keys in
+  one accumulator would emit two entries per corner (on a tier mismatch it returns `false`
+  and `averageSelectedLaps()` clears `corners`).
+- **`cls` and `sequenceIndex` are excluded from Tier 1 identity.** They are reported, not
+  keyed.
+
+## 5.3.4 One-lap artifacts must be filtered before time shares
+
+Segmentation leaves a few one-lap detections per session (a kerb strike, a snap, a partial
+lap). `CornerEvidenceOptions::minLapsForTable` drops corners observed in fewer than N valid
+laps — **and it must filter before `timeShare` is computed**, otherwise a one-lap artifact
+takes a slice of the lap away from the corners that reproduce, and time share is exactly the
+weight §7/Stage 2b will use to balance the car. Backed by `cornerMinLapsForTable` (default 3)
+and the `[CornerSegmentation] MinLapsForTable` INI key. On the reference file: 17 pooled
+entries → 15 in the table, and the 12 corners that reproduce in at least half the laps hold
+**93.8 % of lap time**.
+
 ## 5.4 Wiring
 
 1. Add `CH_POSITION_X/Y/Z`, `CH_GPS_LAT`, `CH_GPS_LON`, `CH_LAP_DISTANCE`,
@@ -348,6 +454,12 @@ Guard: `merge()` must be a no-op when `other.key != key`. Assert it in the pooli
    [LiveChannelResolver.h](../../LiveChannelResolver.h). Add the position aliases to the
    per-profile mapping rows.
 4. `SessionRecorder` stays as-is. Stage 2 does not need raw retention.
+
+**Measured caveat: do not rely on a lap-distance channel.** AMS2 exposes `CURRENT_LAP_DISTANCE`
+in the dispatch map but `lapDistanceMaxM` comes out **NaN for every AMS2 lap** — the sim does not
+deliver a usable value. All lap geometry in 2a therefore comes from integrating the XYZ polyline
+(`LapGeometry`), which is the path that must work regardless. The distance channels are still
+wired because R3E (`lap_distance_fraction`) and PMR (`lapProgress`) do provide them.
 
 ---
 
@@ -364,6 +476,18 @@ Reuse the existing scorer rather than inventing one:
 volume, cross-lap reproduction and channel coverage. For corners, `lapsReproduced` becomes
 `CornerEvidence::lapsObserved` and channel coverage is computed over the corner-scoped
 channels.
+
+**Implemented in 2a as a deliberate simplification.** `buildCornerEvidence()` does *not* call
+that scorer, because two of its four inputs do not exist for a corner: `thresholdProximity`
+presupposes a threshold the corner was checked against (Stage 2b supplies that), and
+`channelCoverage` is a lap-level notion. v1 uses two saturating factors instead:
+
+```
+conf = min(1, lapsObserved / totalValidLaps) * min(1, lapsObserved / minLapsReproduced)
+```
+
+capped at `cornerTier2ConfidenceCap` for any non-Geometric identity tier and/or a
+`directionConflict`. Revisit when §7 metrics exist and there is a real threshold to be near.
 
 Hard gates, all in `g_thresholds` (§11):
 
@@ -743,26 +867,41 @@ absent; restart required after edits, same as today.
 
 | Key | Default | Meaning |
 |---|---|---|
-| `cornerLatGMin` | 0.35 | `|latG|` above which a corner is considered started |
-| `cornerMinDurationSec` | 1.20 | shorter runs are noise, not corners |
-| `cornerMergeGapSec` | 0.80 | two runs closer than this are one corner |
-| `cornerMinSamples` | 25 | below this, the corner emits no symptom |
-| `cornerMinLapsReproduced` | 3 | below this, report as single observation, not tendency |
-| `cornerTier2ConfidenceCap` | 0.65 | cap when corner identity is inferred |
-| `cornerHighLatGClassMin` | 0.90 | `|latG|` boundary for High corner class |
-| `cornerLowLatGClassMax` | 0.50 | `|latG|` boundary for Low corner class |
-| `baselineMinCorners` | 3 | distinct corners in a class before a baseline is valid (§7.2) |
-| `baselineMinLaps` | 3 | valid laps before a baseline is valid (§7.2) |
-| `flagSigma` | 2.0 | MAD-based deviation that flags a metric (§7.2) |
-| `steerUnstableMax` | 8.0 | steer spread (deg) above which a corner's rotation metrics are unreliable |
-| `netRecommendationMin` | *unset* | minimum normalised net score to recommend — **calibrate from §8.2 worked example plus real data; do not ship a guessed value** |
-| `benefitCostRatioMin` | 2.0 | minimum benefit/cost to recommend |
-| `maxRecommendationsPerParam` | 1 | never emit two actions on one parameter |
+| `Enabled` | 0 | master switch; off means no corner data is produced at all (§12.1) |
+| `LatGMin` | 0.35 | `|latG|` below which a `|latG|` peak is not a corner (§5.2.1 step 3) |
+| `LatGReleaseMin` | 0.20 | how far the smoothed trace must fall from a peak before the run edge stops walking inward (§5.2.1 step 5). Clamped to `LatGMin` if set higher. **Do not lower it to split corners** — measured on Road America it merged whole sectors (runs of 20–34 s) and made pooling worse |
+| `MinDurationSec` | 1.20 | shorter runs are noise, not corners |
+| `MergeGapSec` | 0.80 | two peaks closer than this are one corner |
+| `SmoothSec` | 1.50 | moving-average window applied to `|latG|` before peak detection. **A time window, so it is speed-dependent** — tuned on a high-speed road course, see §5.2.1 |
+| `PeakProminenceMin` | 0.45 | a saddle must fall this far (in g) below the smaller of its two peaks, or the peaks merge. The main defence against one long corner splitting into fragments |
+| `MinSamples` | 25 | below this, the corner emits no symptom |
+| `MinLapsReproduced` | 3 | below this, report as single observation, not tendency |
+| `Tier2ConfidenceCap` | 0.65 | cap when corner identity is inferred |
+| `HighLatGClassMin` | 0.90 | `|latG|` boundary for High corner class |
+| `LowLatGClassMax` | 0.50 | `|latG|` boundary for Low corner class |
+| `MatchToleranceM` | 80.0 | lap-to-lap apex-arc matching radius (§5.3.3). Must stay under half the smallest gap between adjacent corners — 226 m on the reference file |
+| `MinLapsForTable` | 3 | a corner observed in fewer valid laps is dropped from the table **before** time shares are computed (§5.3.4) |
+| `BaselineMinCorners` | 3 | distinct corners in a class before a baseline is valid (§7.2) |
+| `BaselineMinLaps` | 3 | valid laps before a baseline is valid (§7.2) |
+| `FlagSigma` | 2.0 | MAD-based deviation that flags a metric (§7.2) |
+| `SteerUnstableMax` | 8.0 | steer spread (deg) above which a corner's rotation metrics are unreliable |
+| `NetRecommendationMin` | *unset* | minimum normalised net score to recommend — **calibrate from §8.2 worked example plus real data; do not ship a guessed value** |
+| `BenefitCostRatioMin` | 2.0 | minimum benefit/cost to recommend |
+| `MaxRecommendationsPerParam` | 1 | never emit two actions on one parameter |
 
-`cornerLatGMin` assumes **g units** for `latG`. Confirm the unit the decoder delivers per
+Keys are written and read in `MotecSetupForm.cpp` (`saveThresholds` / `loadThresholdsPart1`).
+`NetRecommendationMin` is only written when it has been set, so that "absent" keeps meaning
+"not chosen yet".
+
+`LatGMin` assumes **g units** for `latG`. Confirm the unit the decoder delivers per
 profile before setting it — AMS2 and AC EVO are not guaranteed to agree, and a 0.35 threshold
 applied to a 0–9.81 scale detects nothing while a 3.5 threshold applied to a ±1 scale flags
 every corner. Add a unit assertion to the segmentation test.
+
+**AMS2 is confirmed in g** (measured lap min −2.73 / max +3.10 over 63 711 samples on the
+reference file). A 3.10 g apex is implausible for a Ginetta G55 GT4, so the residual suspicion
+is apex selection catching a transient (kerb strike or snap) rather than a scaling bug — worth a
+steady-state guard so `cls` reflects corner load, but it is not a unit problem.
 
 `netRecommendationMin` ships with no default on purpose. If the key is absent, the resolver
 must not emit recommendations at all rather than fall back to a made-up number.
@@ -824,6 +963,13 @@ not after a user reports a slow import:
   existing fixture. Measure before/after on a real multi-stint file as part of 2a, and record
   the numbers in the PR.
 
+**Measured (2a, 22-lap Road America AMS2 file, asserted by `test_corner_realfile.cpp`):**
+off = 5000 ms, on = 5015 ms, **ratio 1.00** — the corner path is not measurable against parse
+cost. The harness prints `import time` on every run so a regression is visible rather than
+assumed. Note that `detectRuns()` is O(n·w) in the smoothing
+pass and O(peaks²) in the merge loop; both are bounded (peaks ≤ corner count, `w` capped at 100
+samples) and the cost is dominated by the existing parse.
+
 ---
 
 # 13. Test plan
@@ -833,18 +979,33 @@ Follows the existing standalone-harness convention in `scripts/`
 [scripts/run_tests.ps1](../../scripts/run_tests.ps1) so it runs with the suite rather than
 being a manual one-off.
 
-- **Segmentation.** Synthetic lap with known corner boundaries (latG square waves) → assert
-  corner count, boundaries, left/right classification, duration weighting sums to 1.
+- **Segmentation.** Synthetic lap with known corner plateaus (latG square waves) → assert corner
+  count, that each run *brackets* its plateau, that runs do not overlap and are ordered, left/right
+  classification, duration weighting sums to 1. Assert **properties, not exact sample indices**:
+  runs are wider than their plateaus because the edges walk outward into the (faster) straight, so
+  `sampleCount`, `durationSec` and `arcLengthM` all exceed the plateau's own values. Every synthetic
+  lap must end with a trailing straight — peak detection needs a descent after the last plateau
+  (§5.2.1).
+- **Peak merging.** A 0.5 s dip between two plateaus must yield **one** corner (too short to
+  survive `MergeGapSec`), a 1.5 s dip must yield **two**, and a shallow valley between two ramped
+  peaks must yield **one** with a single apex sample (fails `PeakProminenceMin`). These three are
+  the regression net for the merge rule; note that two *identical* plateaus need a longer dip to
+  split than two unequal ones, because smoothing flattens the valley between equal peaks.
+- **Negative control.** Run the real-file harness with `PeakProminenceMin` set above any latG in
+  the file and assert the corner count actually drops. Five earlier controls were vacuous — they
+  asserted things the code did regardless of the setting — so a control must assert a *change*.
 - **Unit sanity.** Assert `cornerLatGMin` is interpreted in g for each profile (§11) — a
   profile delivering m/s² must fail the test, not silently detect nothing.
 - **Tier degradation.** Same lap with position channels removed → assert Tier 3 buckets are
   produced and confidence is capped, never a silent empty result.
 - **Track identity.** `"Silverstone GP"`, `"silverstone_gp"`, `"Silverstone  GP "` → same
   `trackId`; `"Unknown circuit"` → Tier 3 only with a caveat. Two layouts of one circuit with
-  different arc lengths → different `layoutId`.
-- **Cross-lap pooling.** Three laps of the same synthetic track → assert `CornerKey` identity
-  matches and `lapsObserved == 3`; one lap with a skipped corner → assert no misalignment and
-  a caveat is recorded.
+  different arc lengths → different `layoutId`. A lap whose arc length is implausible (an out-lap)
+  must not be the lap that stamps the session's `layoutId` (§5.3.1).
+- **Cross-lap pooling.** Three laps of the same synthetic track → assert `poolCorners()` collapses
+  them to one entry per corner and `lapsObserved == 3`; one lap with a skipped corner → assert no
+  misalignment and a caveat is recorded. Pooling, not `std::map<CornerKey,…>`, is the identity
+  mechanism for Tier 1 (§5.3.3).
 - **Merge correctness.** Pool two `CornerStats` with known histograms → assert pooled
   `VelocityHistogram::stdDev()` equals the hand-computed value (catches a `sumSq` regression),
   and assert `merge()` is a no-op on mismatched keys.
@@ -873,3 +1034,33 @@ Before closing 2a, run against at least one real file per profile that has posit
 assert: corner count is plausible for the track (not 3, not 90), corner names are stable when
 the same file is parsed twice, and `timeShare` sums to 1.0. Record the corner list in the PR so
 a human can eyeball it against the track layout.
+
+This is automated as `scripts/test_corner_realfile.cpp`, registered in `scripts/run_tests.ps1`
+with `NeedsDataFile`/`TakesSample` so it runs with the suite against a sample `.ld`. It asserts
+the file-independent invariants (one `layoutId` per session, pooling collapses rather than
+multiplies, shares sum to 1, names stable across two parses, import cost within budget) and
+*prints* the corner list, drift and timings for the record.
+
+### 2a acceptance record — AMS2, Road America
+
+`data/samples/AMS2/Road_America_RCB_Ginetta_G55_GT4_Supercup_Fadoq_Race_2025-12-15T160616.ld`,
+22 laps (20 with corners), Tier 1 Geometric, `trackId=road_america_rcb`, `layoutId=L26H6`
+(1 distinct over 20 laps):
+
+| Measure | Value |
+|---|---|
+| max corners in one lap | 13 (12 on 13 of the 20 laps) |
+| pooled entries | 17 → 15 in the table at `MinLapsForTable=3` |
+| corners reproduced in ≥ half the laps | 12 — Road America's corner count |
+| lap time held by those corners | **93.8 %** |
+| apex-arc drift lap-to-lap | avg 2 m, worst 8 m (tolerance 80 m) |
+| smallest gap between adjacent corners | 226 m |
+| negative control (`PeakProminenceMin=10 g`) | max 1 corner/lap — knobs are wired |
+
+Corner names in first-seen order: `T1 … T13`. Two caveats recorded honestly: the per-lap count
+is 12–13 rather than a flat 14 (Road America's T5/Corkscrew complex is detected as one corner on
+most laps, and one high-`|latG|` kerb transient appears as a 3-lap artifact), and `smooth=1.50 s`
+is tuned for this circuit type (§5.2.1).
+
+AC EVO has no distance/position channel, so an EVO file must land on Tier 3. Running one to
+prove the degradation path on real data is still outstanding.

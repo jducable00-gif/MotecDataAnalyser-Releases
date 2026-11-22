@@ -73,7 +73,14 @@ $HARNESS = @(
     # Stage 2a corner segmentation. Header-only (CornerAnalysis.h / CornerSegmenter.h come in via
     # MotecSetupAnalyzer.h), so nothing but the test TU is compiled; this harness owns g_thresholds.
     @{ Name="corner_analysis";   Exe="test_corner_analysis.exe";
-        Args=@("-I..","-o","test_corner_analysis.exe", "test_corner_analysis.cpp", "rtl.lib") }
+        Args=@("-I..","-o","test_corner_analysis.exe", "test_corner_analysis.cpp", "rtl.lib") },
+    # Stage 2a spec 13.1 acceptance on a real session file. Needs the parser TU set
+    # (same as report_json); g_thresholds comes from analyze_motec_setup.cpp.
+    @{ Name="corner_realfile";   Exe="test_corner_realfile.exe"; NeedsDataFile=$true; TakesSample=$true;
+        Args=@("-I..","-o","test_corner_realfile.exe", "..\analyze_motec_setup.cpp", "..\MotecToCSV.cpp",
+              "..\RuleConfig.cpp", "..\LapReportGenerator.cpp", "..\VehicleDb.cpp", "..\ReleaseInfo.cpp",
+              "..\VehicleDbData_A_F.cpp","..\VehicleDbData_F_M.cpp","..\VehicleDbData_M_S.cpp","..\VehicleDbData_S_V.cpp",
+              "test_corner_realfile.cpp", "rtl.lib","vcl.lib","cp32mt.lib") }
 )
 
 # --- helpers ------------------------------------------------------------------
@@ -207,6 +214,18 @@ if (-not $sampleFile) {
     if ($f) { $sampleFile = $f.FullName }
 }
 
+# Prefer an AMS2 sample for corner_realfile: that profile exposes a lap-distance
+# channel, so it is the only one that can reach the geometric identity tier.
+$sampleFileAms2 = $null
+foreach ($dir in @((Join-Path $repoRoot "data\samples\AMS2"), (Join-Path $repoRoot "data\samples"))) {
+    if (Test-Path $dir) {
+        $f = Get-ChildItem -LiteralPath $dir -Recurse -File |
+             Where-Object { ($_.Extension -eq ".ld" -or $_.Extension -eq ".ldx") -and $_.FullName -match "AMS2" } |
+             Sort-Object Length -Descending | Select-Object -First 1
+        if ($f) { $sampleFileAms2 = $f.FullName; break }
+    }
+}
+
 # --- build --------------------------------------------------------------------
 Write-Host ""
 $builtOk = @{}   # name -> true for harnesses built successfully in THIS run; a stale .exe from an
@@ -252,10 +271,17 @@ foreach ($h in $selected) {
         continue
     }
 
-    # Only report_json takes the sample .ld/.ldx (argv[1]); other harnesses are self-contained,
-    # and tablet_server treats any argument as a usage error.
+    # Only the two file-driven harnesses take the sample .ld/.ldx (argv[1]);
+    # other harnesses are self-contained, and tablet_server treats any argument
+    # as a usage error. corner_realfile prefers an AMS2 sample because that is
+    # the profile that exposes a lap-distance channel (spec 13.1 wants a
+    # position-capable profile); any other file still exercises the Tier 3 path.
     $extra = @()
-    if ($h.Name -eq "report_json" -and $sampleFile) { $extra = @($sampleFile) }
+    if ($h.ContainsKey("TakesSample") -and $h.TakesSample -and $sampleFile) {
+        $sf = $sampleFile
+        if ($h.Name -eq "corner_realfile" -and $sampleFileAms2) { $sf = $sampleFileAms2 }
+        $extra = @($sf)
+    } elseif ($h.Name -eq "report_json" -and $sampleFile) { $extra = @($sampleFile) }
     Write-Host ("  run   " + $h.Name.PadRight(18)) -NoNewline
     $rc = Test-RunHarness -H $h -ExtraArgs $extra `
                           -LogPath (Join-Path $scriptDir ($h.Name + ".log")) -TimeoutSec $TimeoutSec

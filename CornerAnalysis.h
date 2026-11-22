@@ -116,6 +116,14 @@ struct CornerStats {
     double startTimeSec = 0.0;
     double endTimeSec   = 0.0;
 
+    // Where the apex sits along the lap, in metres from the start/finish line.
+    // This is the Tier 1 identity coordinate: unlike the apex's X/Z position it
+    // is monotonic along the lap, so the same corner lands within tens of
+    // metres lap to lap and can be matched by proximity (see poolCorners).
+    // Set once by the segmenter and then left alone by merge() - the first lap
+    // to create the entry supplies the representative position.
+    double apexArcM = std::numeric_limits<double>::quiet_NaN();
+
     double durationSec = 0.0;           // time-in-corner: the aggregation weight
     double arcLengthM  = std::numeric_limits<double>::quiet_NaN();
     double minSpeedKmh = std::numeric_limits<double>::quiet_NaN();
@@ -239,9 +247,17 @@ inline CornerClass classifyCornerClass(double meanAbsLatG,
 
 // ============================================================================
 // poolCorners - merge one lap's corner list into a per-corner accumulation
-// across laps (spec 5.3.2). Keyed, so a corner that only appears in some laps
-// never drags the others down; CornerStats::merge() no-ops on a key mismatch,
-// which is why Tier 3 buckets must be keyed on cls with sequenceIndex == -1.
+// across laps (spec 5.3.2).
+//
+// Tier 1 matching is by PROXIMITY, not key equality: the same physical corner
+// lands tens of metres apart lap to lap (measured 0..30 m typical, 68 m worst
+// on a real AMS2 file), so exact coordinates never repeat. A lap corner joins
+// the nearest pooled entry whose apex is within matchToleranceM along the lap;
+// otherwise it starts a new entry. Tolerance is a parameter rather than read
+// from g_thresholds so the function stays testable without global state.
+//
+// A corner that only appears in some laps therefore never drags the others
+// down, and a lap that missed a corner simply contributes nothing.
 //
 // `out` must be empty on the first call for a report; it is then reused as the
 // accumulator. Returns false (and leaves `out` untouched) when a lap's corners
@@ -250,7 +266,8 @@ inline CornerClass classifyCornerClass(double meanAbsLatG,
 // ============================================================================
 inline bool poolCorners(std::vector<CornerStats>& out,
                         const std::vector<CornerStats>& lapCorners,
-                        CornerTier& tierInOut) {
+                        CornerTier& tierInOut,
+                        double matchToleranceM = 50.0) {
     if (lapCorners.empty())
         return true;
     if (!out.empty() && out.front().key.tier != lapCorners.front().key.tier)
@@ -259,15 +276,34 @@ inline bool poolCorners(std::vector<CornerStats>& out,
 
     for (std::size_t i = 0; i < lapCorners.size(); ++i) {
         const CornerStats& src = lapCorners[i];
-        bool merged = false;
+        std::size_t best = out.size();
+        double bestDist = 0.0;
         for (std::size_t j = 0; j < out.size(); ++j) {
-            if (out[j].key.sameIdentityAs(src.key)) {
-                out[j].merge(src);
-                merged = true;
+            if (!(out[j].key.sameIdentityAs(src.key)))
+                continue;
+            // Tier 3 keys are already the identity (exact bucket equality), so
+            // the first match wins. Tier 1 keys are only coarse-identical, so
+            // pick the nearest apex along the lap.
+            if (src.key.tier == CornerTier::CharacterBucket) {
+                best = j;
+                bestDist = 0.0;
                 break;
             }
+            const double a = out[j].apexArcM;
+            const double b = src.apexArcM;
+            if (!std::isfinite(a) || !std::isfinite(b))
+                continue;   // no position to match on: never merge blind
+            const double dist = std::fabs(a - b);
+            if (dist > matchToleranceM)
+                continue;
+            if (best == out.size() || dist < bestDist) {
+                best = j;
+                bestDist = dist;
+            }
         }
-        if (!merged)
+        if (best != out.size())
+            out[best].merge(src);
+        else
             out.push_back(src);
     }
     return true;
@@ -281,6 +317,13 @@ struct CornerEvidenceOptions {
     int    minLapsReproduced    = 3;
     double latGMediumClassMin   = 0.50;   // cornerLowLatGClassMax
     double latGHighClassMin     = 0.90;   // cornerHighLatGClassMin
+    // Drop corners seen in fewer laps than this before anything is computed, so
+    // they cannot dilute the time shares of the corners that do reproduce.
+    // Spec 6: a corner that does not reproduce is not a tendency. 0 disables the
+    // filter. Segmentation leaves a handful of one-lap detections per session
+    // (a corner split by a kerb strike, a merge that happened on one lap only);
+    // they are real detections but they are not corners of the track.
+    int    minLapsForTable      = 0;
 };
 
 // Turns pooled CornerStats into the reportable CornerEvidence set: time shares,
@@ -298,14 +341,28 @@ inline std::vector<CornerEvidence> buildCornerEvidence(
     if (pooled.empty())
         return out;
 
-    double totalDurationSec = 0.0;
-    for (std::size_t i = 0; i < pooled.size(); ++i)
-        if (std::isfinite(pooled[i].durationSec) && pooled[i].durationSec > 0.0)
-            totalDurationSec += pooled[i].durationSec;
-
-    out.reserve(pooled.size());
+    // Filter before the time share is computed, so a corner that only appeared
+    // on one lap cannot take a slice of the lap away from the corners that
+    // reproduce.
+    std::vector<const CornerStats*> kept;
+    kept.reserve(pooled.size());
     for (std::size_t i = 0; i < pooled.size(); ++i) {
-        const CornerStats& c = pooled[i];
+        if (opts.minLapsForTable > 0 &&
+            static_cast<int>(pooled[i].apexLatG.count) < opts.minLapsForTable)
+            continue;
+        kept.push_back(&pooled[i]);
+    }
+    if (kept.empty())
+        return out;
+
+    double totalDurationSec = 0.0;
+    for (std::size_t i = 0; i < kept.size(); ++i)
+        if (std::isfinite(kept[i]->durationSec) && kept[i]->durationSec > 0.0)
+            totalDurationSec += kept[i]->durationSec;
+
+    out.reserve(kept.size());
+    for (std::size_t i = 0; i < kept.size(); ++i) {
+        const CornerStats& c = *kept[i];
         CornerEvidence e;
         e.key            = c.key;
         e.pooled         = c;
@@ -357,10 +414,20 @@ inline std::vector<CornerEvidence> buildCornerEvidence(
         out.push_back(std::move(e));
     }
 
-    // Deterministic report order: sequence index where it exists, else class.
+    // Deterministic report order. Tier 1 keys are only coarse-identical (see
+    // CornerKey), so the key alone cannot order corners of one layout - sort by
+    // apex position along the lap, falling back to the key for Tier 3.
     std::sort(out.begin(), out.end(),
               [](const CornerEvidence& a, const CornerEvidence& b) {
-                  return a.key < b.key;
+                  if (a.key.tier == CornerTier::Geometric &&
+                      b.key.tier == CornerTier::Geometric) {
+                      const double pa = a.pooled.apexArcM;
+                      const double pb = b.pooled.apexArcM;
+                      if (std::isfinite(pa) && std::isfinite(pb) && pa != pb)
+                          return pa < pb;
+                  }
+                  if (!(a.key == b.key)) return a.key < b.key;
+                  return a.key.sequenceIndex < b.key.sequenceIndex;
               });
     return out;
 }

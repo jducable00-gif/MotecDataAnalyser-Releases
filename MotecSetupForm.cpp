@@ -728,13 +728,18 @@ void saveDefaultThresholds()
 		// CornerSegmentation (Stage 2a)
 		ini->WriteInteger("CornerSegmentation", "Enabled", g_thresholds.cornerEnabled ? 1 : 0);
 		ini->WriteFloat("CornerSegmentation", "LatGMin", g_thresholds.cornerLatGMin);
+		ini->WriteFloat("CornerSegmentation", "LatGReleaseMin", g_thresholds.cornerLatGReleaseMin);
 		ini->WriteFloat("CornerSegmentation", "MinDurationSec", g_thresholds.cornerMinDurationSec);
 		ini->WriteFloat("CornerSegmentation", "MergeGapSec", g_thresholds.cornerMergeGapSec);
+		ini->WriteFloat("CornerSegmentation", "SmoothSec", g_thresholds.cornerSmoothSec);
+		ini->WriteFloat("CornerSegmentation", "PeakProminenceMin", g_thresholds.cornerPeakProminenceMin);
 		ini->WriteInteger("CornerSegmentation", "MinSamples", g_thresholds.cornerMinSamples);
 		ini->WriteInteger("CornerSegmentation", "MinLapsReproduced", g_thresholds.cornerMinLapsReproduced);
 		ini->WriteFloat("CornerSegmentation", "Tier2ConfidenceCap", g_thresholds.cornerTier2ConfidenceCap);
 		ini->WriteFloat("CornerSegmentation", "HighLatGClassMin", g_thresholds.cornerHighLatGClassMin);
 		ini->WriteFloat("CornerSegmentation", "LowLatGClassMax", g_thresholds.cornerLowLatGClassMax);
+		ini->WriteFloat("CornerSegmentation", "MatchToleranceM", g_thresholds.cornerMatchToleranceM);
+		ini->WriteInteger("CornerSegmentation", "MinLapsForTable", g_thresholds.cornerMinLapsForTable);
 		ini->WriteInteger("CornerSegmentation", "BaselineMinCorners", g_thresholds.baselineMinCorners);
 		ini->WriteInteger("CornerSegmentation", "BaselineMinLaps", g_thresholds.baselineMinLaps);
 		ini->WriteFloat("CornerSegmentation", "FlagSigma", g_thresholds.flagSigma);
@@ -926,13 +931,18 @@ void loadThresholdsPart1(TIniFile* ini)
 	// CornerSegmentation (Stage 2a)
 	g_thresholds.cornerEnabled          = ini->ReadInteger("CornerSegmentation", "Enabled", g_thresholds.cornerEnabled ? 1 : 0) != 0;
 	g_thresholds.cornerLatGMin          = ini->ReadFloat("CornerSegmentation", "LatGMin", g_thresholds.cornerLatGMin);
+	g_thresholds.cornerLatGReleaseMin   = ini->ReadFloat("CornerSegmentation", "LatGReleaseMin", g_thresholds.cornerLatGReleaseMin);
 	g_thresholds.cornerMinDurationSec   = ini->ReadFloat("CornerSegmentation", "MinDurationSec", g_thresholds.cornerMinDurationSec);
 	g_thresholds.cornerMergeGapSec      = ini->ReadFloat("CornerSegmentation", "MergeGapSec", g_thresholds.cornerMergeGapSec);
+	g_thresholds.cornerSmoothSec        = ini->ReadFloat("CornerSegmentation", "SmoothSec", g_thresholds.cornerSmoothSec);
+	g_thresholds.cornerPeakProminenceMin= ini->ReadFloat("CornerSegmentation", "PeakProminenceMin", g_thresholds.cornerPeakProminenceMin);
 	g_thresholds.cornerMinSamples       = ini->ReadInteger("CornerSegmentation", "MinSamples", g_thresholds.cornerMinSamples);
 	g_thresholds.cornerMinLapsReproduced= ini->ReadInteger("CornerSegmentation", "MinLapsReproduced", g_thresholds.cornerMinLapsReproduced);
 	g_thresholds.cornerTier2ConfidenceCap= ini->ReadFloat("CornerSegmentation", "Tier2ConfidenceCap", g_thresholds.cornerTier2ConfidenceCap);
 	g_thresholds.cornerHighLatGClassMin = ini->ReadFloat("CornerSegmentation", "HighLatGClassMin", g_thresholds.cornerHighLatGClassMin);
 	g_thresholds.cornerLowLatGClassMax  = ini->ReadFloat("CornerSegmentation", "LowLatGClassMax", g_thresholds.cornerLowLatGClassMax);
+	g_thresholds.cornerMatchToleranceM  = ini->ReadFloat("CornerSegmentation", "MatchToleranceM", g_thresholds.cornerMatchToleranceM);
+	g_thresholds.cornerMinLapsForTable  = ini->ReadInteger("CornerSegmentation", "MinLapsForTable", g_thresholds.cornerMinLapsForTable);
 	g_thresholds.baselineMinCorners     = ini->ReadInteger("CornerSegmentation", "BaselineMinCorners", g_thresholds.baselineMinCorners);
 	g_thresholds.baselineMinLaps        = ini->ReadInteger("CornerSegmentation", "BaselineMinLaps", g_thresholds.baselineMinLaps);
 	g_thresholds.flagSigma              = ini->ReadFloat("CornerSegmentation", "FlagSigma", g_thresholds.flagSigma);
@@ -4064,7 +4074,7 @@ void __fastcall TFormMotecSetup::generateLiveReport()
     //StatusBar1->SimpleText = "Live capture complete — " + IntToStr((int)liveLaps.size()) + " laps";
 
 	// LD export (plan_live_export_ld) — write .ld + companion .ldx when toggle is on and samples exist.
-if (liveSessionRecorder.enabled() && liveSessionRecorder.hasSamples()) {
+	if (liveSessionRecorder.enabled() && liveSessionRecorder.hasSamples()) {
 	    // Profile string for the Exports sub-folder.
 	    std::string profileStr;
 	    switch ((ChannelProfile)ChannelProfileCombo->ItemIndex) {
@@ -4094,7 +4104,12 @@ if (liveSessionRecorder.enabled() && liveSessionRecorder.hasSamples()) {
 
 	    // Build output path: <AppDir>/Exports/<Profile>/<base>.ld (+ .ldx).
 	    std::string dir     = WideStringToUtf8(AppDirPath()) + "\\Exports\\" + profileStr;
-	    EnsurePathExists(dir);   // create Exports/<Profile>/ if missing.
+	    
+	    // Add error checking for directory creation
+	    if (!EnsurePathExists(dir)) {
+	        StatusBar1->SimpleText = "LD export FAILED (directory creation failed): " + Utf8ToVcl(baseName) + ".ld";
+	        return;  // Exit early to prevent further processing with invalid path
+	    }
 
 	    // Map recorder channels to LdChannelData (insertion order == export order).
 	    std::vector<LdChannelData> ldChannels;
@@ -4121,6 +4136,12 @@ if (liveSessionRecorder.enabled() && liveSessionRecorder.hasSamples()) {
 	        std::string ldPath  = dir + "\\" + baseName + ".ld";
 	        std::string ldxPath = dir + "\\" + baseName + ".ldx";
 
+	        // Add safety check for file paths
+	        if (ldPath.empty() || ldxPath.empty()) {
+	            StatusBar1->SimpleText = "LD export FAILED (invalid file path): " + Utf8ToVcl(baseName) + ".ld";
+	            return;
+	        }
+
 	        bool ok = WriteLdFile(ldPath, opts, ldChannels);
 	        if (ok) {
 	            // Companion .ldx with beacon markers.
@@ -4133,7 +4154,22 @@ if (liveSessionRecorder.enabled() && liveSessionRecorder.hasSamples()) {
 	            liveSessionRecorder.clear();   // free memory; next session starts fresh.
 	        } else {
 	            StatusBar1->SimpleText = "LD export FAILED (disk write error): " + Utf8ToVcl(baseName) + ".ld";
+	            // Log the specific failure reason for debugging
+	            String errorMsg = "Failed to write LD file: ";
+	            // Probe write access without truncating the file (fmCreate would).
+	            HANDLE probe = CreateFileA(ldPath.c_str(), GENERIC_WRITE, 0, NULL,
+	                                       OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+	            if (probe != INVALID_HANDLE_VALUE) {
+	                CloseHandle(probe);
+	                errorMsg += "(disk full or write error)";
+	            } else {
+	                errorMsg += "(permission issue or path invalid)";
+	            }
+	            StatusBar1->SimpleText = errorMsg;
 	        }
+	    } else {
+	        // No channels to export - this is not necessarily an error
+	        StatusBar1->SimpleText = "No samples recorded for LD export";
 	    }
 	}
 }

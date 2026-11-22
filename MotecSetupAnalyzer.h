@@ -130,13 +130,51 @@ struct Thresholds {
     // pre-Stage-2 output (spec 12.1).
     bool   cornerEnabled = false;
     double cornerLatGMin          = 0.35;    // |latG| above which a corner has started (g)
+    double cornerLatGReleaseMin   = 0.20;    // |latG| below which a corner may end (g, hysteresis)
     double cornerMinDurationSec   = 1.20;    // shorter runs are noise, not corners
-    double cornerMergeGapSec      = 0.80;    // two runs closer than this are one corner
+    double cornerMergeGapSec      = 0.80;    // two peaks closer than this are one corner
+    // Moving-average window (seconds) applied to |latG| before peak finding.
+    // Corner loads plateau and kerb strikes spike, so raw |latG| has several
+    // local maxima per corner; smoothing over a fraction of a second merges
+    // them. 0 disables smoothing. Measured on a real 22-lap AMS2 Road America
+    // file: 1.5 s detects 12 corners on 13 of the 20 laps, with a given
+    // corner's apex landing 2 m apart lap to lap (8 m worst) and the closest
+    // two adjacent corners 226 m apart. Half that window detects anywhere from
+    // 6 to 14 corners depending on the lap and leaves adjacent corners only
+    // 66 m apart, which no matching tolerance can work with.
+    double cornerSmoothSec        = 1.50;
+    // How far a peak must stand above the saddle separating it from its
+    // neighbour to count as a corner in its own right. Unlike a raw threshold,
+    // this does not care where the trace sits between corners, only how
+    // distinct the two corners are. Measured on Road America (AMS2, GT4):
+    // saddles between genuine corners sit at 0.01-0.43 g while ripples inside
+    // one corner sit at 0.44-1.60 g, so 0.45 g separates them. Absolute, like
+    // cornerLatGMin, and equally series-dependent: raise it for a track with
+    // long linked complexes, lower it for a tight circuit.
+    double cornerPeakProminenceMin = 0.45;
     int    cornerMinSamples       = 25;      // below this, the corner emits no symptom
     int    cornerMinLapsReproduced = 3;      // below this, report as single observation, not tendency
     double cornerTier2ConfidenceCap = 0.65;  // cap when corner identity is inferred
     double cornerHighLatGClassMin = 0.90;    // |latG| boundary for the High corner class
     double cornerLowLatGClassMax  = 0.50;    // |latG| boundary for the Low corner class
+    // How far apart two apexes may sit along the lap and still be the same
+    // physical corner (spec 5.3.1). Must sit between two measured quantities:
+    // the lap-to-lap drift of one corner's apex, and the closest two adjacent
+    // corners get. On a real 22-lap AMS2 Road America file with the defaults
+    // below, the same corner's apex lands 2 m apart lap to lap (8 m worst) and
+    // the closest two adjacent corners are 226 m apart. 80 m is under half that
+    // gap, so matching cannot chain two real corners together, while still
+    // absorbing the split detections that segmentation leaves inside the two
+    // corner complexes where a lap finds an extra peak.
+    double cornerMatchToleranceM  = 80.0;
+    // Hide corners seen in fewer laps than this from the report table. On a real
+    // 22-lap AMS2 Road America file, segmentation finds 14 corners supported by
+    // 6..20 laps each (the track really has 14) plus 13 one-to-three-lap
+    // artifacts from corners that split or merged on isolated laps. The
+    // artifacts are real detections but they are not corners of the track, and
+    // listing them would dilute the time shares that Stage 2b weights advice by.
+    // 0 disables the filter.
+    int    cornerMinLapsForTable  = 3;
     int    baselineMinCorners     = 3;       // distinct corners in a class before a baseline is valid (spec 7.2)
     int    baselineMinLaps        = 3;       // valid laps before a baseline is valid (spec 7.2)
     double flagSigma              = 2.0;     // MAD-based deviation that flags a metric (spec 7.2)

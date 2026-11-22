@@ -399,13 +399,24 @@ bool parseMotecLd(const std::string& path,
     // sample stream is single-pass, so it is reset at each lap boundary rather
     // than constructed per lap (spec 5.4 item 2).
     CornerSegmenter segmenter;
-    segmenter.setTrackIdentity(normaliseTrackId(sessionTrackName), std::string());
+    const std::string sessionTrackId = normaliseTrackId(sessionTrackName);
+    segmenter.setTrackIdentity(sessionTrackId, std::string());
+
+    // The layout fingerprint is derived ONCE per session and then reused.
+    // Per-lap geometry is too noisy to fingerprint per lap: measured on a real
+    // 22-lap AMS2 file, per-lap integrated arc length spans 6445..6481 m and
+    // the start/finish heading spans 28 deg, which split one layout into four
+    // layoutIds and made cross-lap corner pooling impossible.
+    std::string sessionLayoutId;
 
     // Copies this lap's corners into the lap and resets for the next one.
     // No-op when the feature is off, which keeps output byte-identical
     // to pre-Stage-2 (spec 12.1).
     auto finalizeCorners = [&](LapStats& lap) {
         if (!g_thresholds.cornerEnabled) return;
+        if (sessionLayoutId.empty() && isLayoutLengthPlausible(lap.lapArcLengthM()))
+            sessionLayoutId = deriveLayoutId(lap.lapArcLengthM(), lap.geometry.startHeadingDeg);
+        segmenter.setTrackIdentity(sessionTrackId, sessionLayoutId);
         const CornerSegmenter::Result res =
             segmenter.finalize(lap.lapArcLengthM(), lap.geometry.startHeadingDeg);
         lap.corners = res.corners;

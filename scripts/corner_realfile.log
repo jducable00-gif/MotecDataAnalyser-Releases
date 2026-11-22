@@ -1,0 +1,60 @@
+profile         : AMS2
+prominence      : 0.45 g   smooth 1.50 s   mergegap 0.80 s   tol 80 m
+file            : C:\Users\Raymond\Documents\MotecDataAnalyser\data\samples\AMS2\Road_America_RCB_Ginetta_G55_GT4_Supercup_Fadoq_Race_2025-12-15T160616.ld
+laps            : 22
+trackName       : Road_America_RCB
+trackId         : road_america_rcb
+laps with corners: 20
+max corners/lap : 13
+layoutId        : L26H6 (1 distinct over 20 laps)
+identity tier   : 0 (0=Geometric 1=EventSequence 2=CharacterBucket)
+distinct corners: 17
+apex-arc drift  : avg=2 m worst=8 m over 13 pairs (absolute; tolerance 80 m)
+apex spacing    : smallest gap between adjacent corners = 226 m (before corner 3)
+
+apex arc per lap (m):
+  lap 1 (12): 627 1128 2304 2587 2807 3229 3703 4136 4682 5120 5426 5784
+  lap 2 (12): 641 1098 2299 2579 2841 3227 3605 4069 4703 5131 5441 5773
+  lap 3 (12): 691 1100 2293 2590 2827 3224 3626 4129 4677 5103 5433 5785
+  lap 4 (12): 653 1084 2290 2576 2834 3222 3598 4077 4662 5123 5429 5801
+  lap 5 (13): 612 1086 2099 2326 2580 2833 3235 3463 4120 4666 5109 5459 5774
+  lap 6 (12): 593 1087 2329 2578 2831 3220 3576 4089 4658 5095 5424 5764
+  lap 7 (12): 610 1092 2308 2584 2836 3222 3609 4112 4702 5113 5430 5801
+  lap 8 (12): 624 1101 2290 2578 2810 3221 3568 4126 4700 5109 5439 5747
+  lap 9 (11): 645 1124 2295 2580 2830 3249 3580 4110 5097 5431 5772
+  lap 10 (12): 638 1101 2296 2583 2827 3225 3797 4130 4899 5099 5429 5797
+  lap 11 (12): 624 1102 2321 2579 2825 3217 3599 4081 4698 5090 5424 5783
+  lap 12 (13): 629 1087 2298 2569 2835 3272 3489 4109 4669 4929 5108 5430 5768
+  lap 13 (12): 626 1170 2299 2584 2801 3235 3638 4120 4698 5140 5467 5769
+  lap 14 (13): 625 1090 2107 2289 2575 2836 3242 3678 4140 4708 5112 5463 5791
+  lap 15 (12): 624 1115 2289 2586 2827 3220 3462 4133 4676 5116 5432 5778
+  lap 16 (6): 2287 2589 2828 3218 3625 4076
+  lap 17 (10): 593 1096 2271 2596 2811 3225 3632 4103 5122 5791
+  lap 18 (11): 1101 2304 2588 2833 3244 3724 4111 4679 5107 5436 5775
+  lap 19 (12): 611 1099 2290 2607 2836 3219 3551 4128 4694 5106 5438 5773
+  lap 20 (12): 627 1184 2035 2328 2569 2833 3227 3556 4100 5120 5440 5757
+table           : 15 of 17 entries kept at minLapsForTable=3
+reproduced      : 12/17 corners, 93.8% of lap time, in >= half of the 20 laps
+import time     : off=5000 ms  on=5015 ms  ratio=1.00
+
+corner list (first-seen order): T1 T2 T3 T4 T5 T6 T7 T8 T9 T10 T11 T12 T13
+
+per-corner evidence:
+  T1           HighLeft    share=  5.6%  laps=18/22  conf=0.65  apexLatG=+1.85  arc=    627 m
+  T2           HighLeft    share= 10.3%  laps=19/22  conf=0.65  apexLatG=+1.88  arc=   1128 m
+  T3           HighLeft    share=  0.8%  laps=3/22  conf=0.14  apexLatG=+0.90  arc=   2100 m
+  T3           HighLeft    share= 12.7%  laps=20/22  conf=0.65  apexLatG=+1.79  arc=   2305 m
+  T4           HighLeft    share=  5.7%  laps=20/22  conf=0.65  apexLatG=+1.73  arc=   2588 m
+  T5           HighLeft    share=  6.2%  laps=20/22  conf=0.65  apexLatG=+1.90  arc=   2808 m
+  T6           HighLeft    share=  5.1%  laps=20/22  conf=0.65  apexLatG=+1.85  arc=   3230 m
+  T8           HighLeft    share=  2.1%  laps=3/22  conf=0.14  apexLatG=+2.19  arc=   3463 m
+  T7           HighLeft    share=  9.4%  laps=13/22  conf=0.59  apexLatG=+1.98  arc=   3605 m
+  T7           HighLeft    share=  2.2%  laps=3/22  conf=0.14  apexLatG=+1.93  arc=   3704 m
+  T8           HighLeft    share= 13.5%  laps=20/22  conf=0.65  apexLatG=+0.92  arc=   4136 m
+  T9           HighLeft    share=  4.9%  laps=15/22  conf=0.65  apexLatG=+0.95  arc=   4682 m
+  T10          HighLeft    share=  6.4%  laps=19/22  conf=0.65  apexLatG=+1.97  arc=   5120 m
+  T11          HighLeft    share=  7.6%  laps=18/22  conf=0.65  apexLatG=+2.10  arc=   5427 m
+  T12          HighLeft    share=  7.5%  laps=19/22  conf=0.65  apexLatG=+1.80  arc=   5785 m
+neg control     : prominence=10.00 g -> max 1 corners/lap (vs 13 at default)
+
+corner_realfile: 140 checks, 0 failures

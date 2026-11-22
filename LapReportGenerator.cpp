@@ -352,7 +352,8 @@ LapStats averageSelectedLaps(const std::vector<const LapStats*>& selected) {
         for (std::size_t i = 0; i < selected.size(); ++i) {
             if (selected[i]->corners.empty())
                 continue;
-            if (!poolCorners(average.corners, selected[i]->corners, tier)) {
+            if (!poolCorners(average.corners, selected[i]->corners, tier,
+                             g_thresholds.cornerMatchToleranceM)) {
                 // Mixed identity tiers cannot be pooled without producing two
                 // entries per corner. Drop the corner data rather than report
                 // a table that would be wrong.
@@ -1113,6 +1114,7 @@ ReportResult LapReportGenerator::generate(const LapStats& lap,
             evOpts.minLapsReproduced  = g_thresholds.cornerMinLapsReproduced;
             evOpts.latGHighClassMin   = g_thresholds.cornerHighLatGClassMin;
             evOpts.latGMediumClassMin = g_thresholds.cornerLowLatGClassMax;
+            evOpts.minLapsForTable    = g_thresholds.cornerMinLapsForTable;
             const std::vector<CornerEvidence> evidence =
                 buildCornerEvidence(lap.corners,
                                     selection ? static_cast<int>(selection->includedLaps.size()) : 1,

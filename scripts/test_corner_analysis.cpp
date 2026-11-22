@@ -22,7 +22,6 @@
 #include <cmath>
 #include <cstdio>
 #include <limits>
-#include <map>
 #include <string>
 #include <vector>
 
@@ -123,19 +122,28 @@ static void testSegmentationBasics() {
     const CornerStats& c0 = r.corners[0];
     const CornerStats& c1 = r.corners[1];
 
-    // Boundaries are the first/last above-threshold sample, not the straights.
-    CHECK(std::fabs(c0.startTimeSec - 10.0) < 1e-9);
-    CHECK(std::fabs(c0.endTimeSec   - 13.9) < 1e-9);
-    CHECK(c0.sampleCount == 40);
-    CHECK(c1.sampleCount == 40);
-    CHECK(std::fabs(c0.durationSec - 3.9) < 1e-9);
+    // Runs are saddle-bounded, and the |latG| trace is smoothed over
+    // g_thresholds.cornerSmoothSec before peaks are found, so a run's edges
+    // land slightly OUTSIDE the plateau that produced it (measured: 9.5..14.3
+    // for a 10.0..13.9 plateau). What is load-bearing is that each run
+    // brackets its plateau, that the runs do not overlap, and that they are
+    // ordered along the lap -- not the exact edge samples, which are a
+    // function of the smoothing window.
+    CHECK(c0.startTimeSec < 10.0);
+    CHECK(c0.endTimeSec   > 13.9);
+    CHECK(c0.sampleCount  > 40);
+    CHECK(c1.startTimeSec < 24.0);
+    CHECK(c1.endTimeSec   > 27.9);
+    CHECK(c1.sampleCount  > 40);
+    CHECK(c0.durationSec  > 3.9);
+    CHECK(c0.endTimeSec   <= c1.startTimeSec);   // runs never overlap
 
     // steer > 0 is left, matching PhaseAccumulator::add().
     CHECK(c0.isLeftHander == true);
     CHECK(c1.isLeftHander == false);
     CHECK(c0.directionConflict == false);
 
-    // Apex is the peak |latG| sample; sign carries direction.
+    // Apex is the centroid of the near-peak samples; sign carries direction.
     CHECK(c0.apexLatG.count == 1);
     CHECK(std::fabs(c0.apexLatG.max - 0.80) < 1e-9);
     CHECK(std::fabs(c1.apexLatG.max - (-0.90)) < 1e-9);
@@ -145,17 +153,26 @@ static void testSegmentationBasics() {
     CHECK(std::fabs(c0.minSpeedKmh - 90.0) < 1e-9);
     CHECK(std::fabs(c1.minSpeedKmh - 70.0) < 1e-9);
 
-    // Identity: 1-based sequence, caller-supplied layout, non-zero apex.
+    // Identity: 1-based sequence, caller-supplied layout, non-zero apex arc.
     CHECK(c0.key.sequenceIndex == 1);
     CHECK(c1.key.sequenceIndex == 2);
     CHECK(c0.key.trackId == "silverstone");
     CHECK(c0.key.layoutId == "L500H0");
     CHECK(c0.key.tier == CornerTier::Geometric);
-    CHECK(c0.key.apexX != 0);
-    CHECK(c1.key.apexX > c0.key.apexX);   // ordered by distance from start/finish
+    // The apex's along-lap position is identity-adjacent but lives on the
+    // stats, not the key (spec 5.3.1).
+    CHECK(std::isfinite(c0.apexArcM) && c0.apexArcM > 0.0);
+    CHECK(c1.apexArcM > c0.apexArcM);     // ordered along the lap
+    // Tier 1 keys of one layout are deliberately coarse-identical: deciding
+    // which physical corner they are is poolCorners()'s job.
+    CHECK(c0.key.sameIdentityAs(c1.key));
+    CHECK(!(c0.key < c1.key) && !(c1.key < c0.key));
+    CHECK(c0.key.isValid());
 
-    // Arc length within the corner: 40 samples at 90 km/h = 25 m/s * 3.9 s.
-    CHECK(std::fabs(c0.arcLengthM - 97.5) < 1e-6);
+    // Arc length within the corner. The plateau alone is 40 samples at
+    // 90 km/h = 25 m/s * 3.9 s = 97.5 m; the saddle-bounded run is wider and
+    // its extra samples are on the (faster) straight, so it must exceed that.
+    CHECK(c0.arcLengthM > 97.5);
 
     // Time shares (computed by the caller from durationSec) must sum to 1.
     const double total = c0.durationSec + c1.durationSec;
@@ -166,15 +183,16 @@ static void testSegmentationBasics() {
 }
 
 // ===========================================================================
-// B. Merge gap, minimum duration and minimum samples
+// B. Peak merging (gap and prominence), minimum duration and minimum samples
 // ===========================================================================
 static void testRunAcceptance() {
-    // Gap shorter than cornerMergeGapSec: one corner, not two.
+    // Two plateaus separated by a dip shorter than the smoothing window: the
+    // dip is smoothed away, so there is only one peak and one corner.
     {
         StreamBuilder sb;
         sb.straight(50);
         sb.corner(40, 0.80, 10.0, 90.0);
-        sb.straight(5);                       // 0.5 s < 0.8 s merge gap
+        sb.straight(5);                       // 0.5 s, well inside cornerSmoothSec
         sb.corner(40, 0.80, 10.0, 90.0);
         sb.straight(50);
         CornerSegmenter seg;
@@ -182,22 +200,45 @@ static void testRunAcceptance() {
         feed(seg, sb.samples());
         const CornerSegmenter::Result r = seg.finalize(1000.0, 0.0);
         CHECK(r.corners.size() == 1);
-        // The brief dip is inside the run, so it is counted in the samples.
-        if (!r.corners.empty()) CHECK(r.corners[0].sampleCount == 85);
+        // Both plateaus (80 samples) are inside the single run.
+        if (!r.corners.empty()) CHECK(r.corners[0].sampleCount > 80);
     }
 
-    // Gap longer than the merge gap: two corners.
+    // Dip long enough to survive smoothing: two peaks, two corners.
     {
         StreamBuilder sb;
         sb.straight(50);
         sb.corner(40, 0.80, 10.0, 90.0);
-        sb.straight(10);                      // 1.0 s > 0.8 s
+        sb.straight(15);                      // 1.5 s of near-zero latG
         sb.corner(40, 0.80, 10.0, 90.0);
         sb.straight(50);
         CornerSegmenter seg;
         seg.setTrackIdentity("t", "L1H0");
         feed(seg, sb.samples());
         CHECK(seg.finalize(1000.0, 0.0).corners.size() == 2);
+    }
+
+    // A valley long in TIME but shallow: the two peaks are separated by less
+    // than cornerPeakProminenceMin, so they merge. This is the mechanism that
+    // replaces the old fixed merge-gap timer -- a real corner complex has a
+    // long but shallow valley between its apexes, and must stay one corner.
+    {
+        StreamBuilder sb;
+        sb.straight(50);
+        sb.corner(40, 0.80, 10.0, 90.0);
+        for (int i = 0; i < 20; ++i) sb.corner(1, 0.55, 6.0, 92.0);   // 2.0 s valley
+        sb.corner(40, 0.82, 11.0, 95.0);
+        sb.straight(50);
+        CornerSegmenter seg;
+        seg.setTrackIdentity("t", "L1H0");
+        feed(seg, sb.samples());
+        const CornerSegmenter::Result r = seg.finalize(1000.0, 0.0);
+        CHECK(r.corners.size() == 1);
+        if (!r.corners.empty()) {
+            CHECK(r.corners[0].sampleCount > 100);
+            // One merged corner contributes exactly one apex sample.
+            CHECK(r.corners[0].apexLatG.count == 1);
+        }
     }
 
     // Too short in time AND samples: noise, not a corner.
@@ -215,15 +256,21 @@ static void testRunAcceptance() {
     }
 
     // Long enough in time but too few samples (low-rate feed): still rejected.
+    // cornerMinSamples is raised so the check is about sample COUNT, not about
+    // how far smoothing widens a run.
     {
+        const int savedMinSamples = g_thresholds.cornerMinSamples;
+        g_thresholds.cornerMinSamples = 200;
         StreamBuilder sb;
         sb.straight(50);
-        sb.corner(20, 0.80, 10.0, 90.0);      // 1.9 s but 20 < cornerMinSamples
+        sb.corner(40, 0.80, 10.0, 90.0);      // 3.9 s >> cornerMinDurationSec
         sb.straight(50);
         CornerSegmenter seg;
         seg.setTrackIdentity("t", "L1H0");
         feed(seg, sb.samples());
-        CHECK(seg.finalize(1000.0, 0.0).corners.empty());
+        const CornerSegmenter::Result r = seg.finalize(1000.0, 0.0);
+        CHECK(r.corners.empty());
+        g_thresholds.cornerMinSamples = savedMinSamples;
     }
 
     // No lateral data at all: no corners, and not reported as "no corners".
@@ -262,9 +309,10 @@ static void testTierDegradation() {
             CHECK(r.corners[0].key.tier == CornerTier::CharacterBucket);
             // Tier 3 keys on class only, which is what lets merge() pool them.
             CHECK(r.corners[0].key.sequenceIndex == -1);
-            CHECK(r.corners[0].key.apexX == 0 && r.corners[0].key.apexZ == 0);
             CHECK(r.corners[0].key.cls == CornerClass::MediumLeft);
             CHECK(r.corners[1].key.cls == CornerClass::HighRight);
+            // Tier 3 has no along-lap ordering, so no apex position either.
+            CHECK(!std::isfinite(r.corners[0].apexArcM));
         }
     }
 
@@ -295,8 +343,8 @@ static void testTierDegradation() {
         const CornerSegmenter::Result r = seg.finalize(1000.0, 0.0);
         CHECK(r.corners.size() == 1);
         if (!r.corners.empty()) {
-            CHECK(r.corners[0].sampleCount == 80);
-            CHECK(std::fabs(r.corners[0].durationSec - 7.8) < 1e-9);
+            CHECK(r.corners[0].sampleCount > 80);
+            CHECK(r.corners[0].durationSec > 7.8);
             CHECK(r.corners[0].apexLatG.count == 2);
         }
     }
@@ -331,6 +379,22 @@ static void testTrackIdentity() {
     CHECK(deriveLayoutId(5000.0, 100.0) != l1);     // different heading
     // Wrap: 359 and 1 degrees are the same heading, not opposite ones.
     CHECK(deriveLayoutId(5000.0, 359.0) == deriveLayoutId(5000.0, 1.0));
+    // The real-world case that forced the per-session latch: on one 22-lap
+    // AMS2 session, per-lap geometry spans 6445..6481 m and -116.57..-88.26
+    // deg. No bucket coarse enough to keep those together would still tell two
+    // layouts apart, so per-lap fingerprinting is unusable by construction and
+    // parseMotecLd latches one fingerprint per session instead.
+    CHECK(deriveLayoutId(6445.0, -116.57) != deriveLayoutId(6481.0, -88.26));
+    // What the latch then guarantees: reuse of one value is trivially stable.
+    const std::string latched = deriveLayoutId(6463.0, -102.4);
+    CHECK(!latched.empty());
+    CHECK(deriveLayoutId(6463.0, -102.4) == latched);
+
+    // Out-laps and pit laps must never define the fingerprint.
+    CHECK(isLayoutLengthPlausible(47.9) == false);
+    CHECK(isLayoutLengthPlausible(6463.0) == true);
+    CHECK(isLayoutLengthPlausible(std::numeric_limits<double>::quiet_NaN()) == false);
+
     CHECK(deriveLayoutId(std::numeric_limits<double>::quiet_NaN(), 10.0) == "");
     CHECK(deriveLayoutId(5000.0, std::numeric_limits<double>::quiet_NaN()) == "");
     CHECK(deriveLayoutId(0.0, 10.0) == "");
@@ -339,58 +403,110 @@ static void testTrackIdentity() {
 // ===========================================================================
 // E. Cross-lap pooling (spec 5.3.2)
 // ===========================================================================
+// Pooling goes through poolCorners(): Tier 1 keys are coarse-identical, so
+// "which entry does this lap corner belong to" is decided by apex proximity,
+// not by key equality. A std::map keyed on CornerKey can no longer express
+// that (all Tier 1 keys of one layout are equivalent) - which is itself the
+// point of the design change.
 static void testCrossLapPooling() {
-    CornerSegmenter seg;
-    seg.setTrackIdentity("silverstone", "L500H0");
-
-    typedef std::map<CornerKey, CornerStats> Pool;
-    typedef std::map<CornerKey, int> Counts;
-    Pool pool;
-    Counts counts;
+    std::vector<CornerStats> pool;
+    CornerTier tier = CornerTier::CharacterBucket;
     double pooledDuration = 0.0;
     std::size_t pooledSamples = 0;
+    int observed[2] = { 0, 0 };
 
     for (int lap = 0; lap < 3; ++lap) {
         StreamBuilder sb;
         buildTwoCorners(sb);
-        seg.reset();
+        CornerSegmenter seg;
+        seg.setTrackIdentity("silverstone", "L500H0");
         feed(seg, sb.samples());
         const CornerSegmenter::Result r = seg.finalize(1000.0, 0.0);
         CHECK(r.corners.size() == 2);
+        CHECK(poolCorners(pool, r.corners, tier));
         for (std::size_t i = 0; i < r.corners.size(); ++i) {
-            const CornerStats& c = r.corners[i];
-            Pool::iterator it = pool.find(c.key);
-            if (it == pool.end()) pool.insert(std::make_pair(c.key, c));
-            else                  it->second.merge(c);
-            ++counts[c.key];
-            pooledDuration += c.durationSec;
-            pooledSamples  += c.sampleCount;
+            pooledDuration += r.corners[i].durationSec;
+            pooledSamples  += r.corners[i].sampleCount;
         }
     }
 
     CHECK(pool.size() == 2);
-    CHECK(counts.size() == 2);
-    for (Counts::iterator it = counts.begin(); it != counts.end(); ++it)
-        CHECK(it->second == 3);
-
-    for (Pool::iterator it = pool.begin(); it != pool.end(); ++it) {
-        CHECK(it->second.sampleCount == 120);
-        CHECK(std::fabs(it->second.durationSec - 3.9 * 3.0) < 1e-9);
+    CHECK(tier == CornerTier::Geometric);
+    for (std::size_t i = 0; i < pool.size(); ++i) {
+        CHECK(pool[i].sampleCount > 120);
+        CHECK(pool[i].durationSec > 3.9 * 3.0);
         // One apex sample per lap: the lap-to-lap spread survives pooling.
-        CHECK(it->second.apexLatG.count == 3);
+        CHECK(pool[i].apexLatG.count == 3);
+        CHECK(pool[i].key.sequenceIndex >= 1);
+        ++observed[pool[i].key.sequenceIndex - 1];
+    }
+    CHECK(observed[0] == 1 && observed[1] == 1);
+
+    CHECK(pooledDuration > 23.4);
+    CHECK(pooledSamples > 240);
+
+    // The same three laps with the apex positions shifted by ~11 m each (a
+    // different length out-lap, i.e. real lap-to-lap drift) must still pool to
+    // two. This is the behaviour the old whole-metre apex coordinates could
+    // never deliver.
+    {
+        std::vector<CornerStats> jittered;
+        CornerTier t2 = CornerTier::CharacterBucket;
+        for (int lap = 0; lap < 3; ++lap) {
+            StreamBuilder sb;
+            sb.straight(100 + lap * 2);      // shifts both corners along the lap
+            sb.corner(40,  0.80,  10.0, 90.0);
+            sb.straight(100);
+            sb.corner(40, -0.90, -12.0, 70.0);
+            sb.straight(100);                // peak detection needs a descent after
+            CornerSegmenter seg;             // the last plateau to find its peak
+            seg.setTrackIdentity("silverstone", "L500H0");
+            feed(seg, sb.samples());
+            CHECK(poolCorners(jittered, seg.finalize(1000.0, 0.0).corners, t2));
+        }
+        CHECK(jittered.size() == 2);
+        for (std::size_t i = 0; i < jittered.size(); ++i)
+            CHECK(jittered[i].apexLatG.count == 3);
+
+        // ...but the tolerance is the ONLY thing separating the two corners of
+        // one layout now, so it has to be honoured. Same drifting laps with a
+        // tolerance far below the inter-corner spacing must split them.
+        std::vector<CornerStats> tight;
+        CornerTier t3 = CornerTier::CharacterBucket;
+        for (int lap = 0; lap < 3; ++lap) {
+            StreamBuilder sb;
+            sb.straight(100 + lap * 2);
+            sb.corner(40,  0.80,  10.0, 90.0);
+            sb.straight(100);
+            sb.corner(40, -0.90, -12.0, 70.0);
+            sb.straight(100);
+            CornerSegmenter seg;
+            seg.setTrackIdentity("silverstone", "L500H0");
+            feed(seg, sb.samples());
+            CHECK(poolCorners(tight, seg.finalize(1000.0, 0.0).corners, t3, 1.0));
+        }
+        CHECK(tight.size() == 6);
     }
 
-    CHECK(std::fabs(pooledDuration - 23.4) < 1e-9);
-    CHECK(pooledSamples == 240);
-
-    // merge() must be a no-op across different corners, never an average.
-    Pool::iterator a = pool.begin();
-    Pool::iterator b = a; ++b;
-    const CornerStats before = a->second;
-    a->second.merge(b->second);
-    CHECK(a->second.sampleCount == before.sampleCount);
-    CHECK(std::fabs(a->second.durationSec - before.durationSec) < 1e-12);
-    CHECK(a->second.apexLatG.count == before.apexLatG.count);
+    // merge() refuses across layouts. It no longer guards against merging two
+    // corners of the SAME layout (poolCorners does that), so the guard that
+    // remains is the one that still means something.
+    {
+        CornerStats a, b;
+        a.key.trackId = "silverstone"; a.key.layoutId = "L50H0";
+        a.key.tier = CornerTier::Geometric;
+        a.sampleCount = 10; a.durationSec = 1.0; a.apexLatG.add(0.8);
+        b = a;
+        b.key.layoutId = "L51H0";
+        b.sampleCount = 20; b.durationSec = 2.0; b.apexLatG.add(1.5);
+        a.merge(b);
+        CHECK(a.sampleCount == 10);
+        CHECK(std::fabs(a.durationSec - 1.0) < 1e-12);
+        CHECK(a.apexLatG.count == 1);
+        b.key.layoutId = a.key.layoutId;
+        a.merge(b);
+        CHECK(a.sampleCount == 30);
+    }
 
     // Pooled histogram statistics: stddev must survive merge(), which is why
     // VelocityHistogram carries sum/sumSq rather than only bins.
@@ -538,9 +654,12 @@ static void testPoolAndEvidence() {
 
     // Time shares are a partition of the pooled corner time.
     CHECK(std::fabs((ev[0].timeShare + ev[1].timeShare) - 1.0) < 1e-9);
-    // T1 is 3 laps of 3.9 s, T2 is 1 lap of 3.9 s.
-    CHECK(std::fabs(ev[0].timeShare - 0.75) < 1e-9);
-    CHECK(std::fabs(ev[1].timeShare - 0.25) < 1e-9);
+    // T1 is 3 laps, T2 is 1 lap, and the two runs are within a fraction of a
+    // second of each other, so the split is ~3:1. It is not EXACTLY 3:1
+    // because saddle-bounded runs are not equal width.
+    CHECK(std::fabs(ev[0].timeShare - 0.75) < 0.05);
+    CHECK(std::fabs(ev[1].timeShare - 0.25) < 0.05);
+    CHECK(ev[0].timeShare > ev[1].timeShare * 2.5);
 
     CHECK(ev[0].lapsObserved == 3);
     CHECK(ev[1].lapsObserved == 1);
