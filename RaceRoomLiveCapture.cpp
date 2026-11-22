@@ -95,11 +95,14 @@ FrameReadStatus R3eReadFrame(r3e_shared& out)
 
     const r3e_shared* sm = static_cast<const r3e_shared*>(g_pSharedMem);
 
-    // Read ticks, copy data, re-read ticks.
-    r3e_int32 t1 = sm->player.game_simulation_ticks;
+    // Read ticks, copy data, re-read ticks. The ticks field is read through a
+    // volatile pointer so the compiler cannot hoist/CSE the second read into the
+    // first (which would defeat the torn-frame check) nor sink the memcpy past it.
+    const volatile r3e_int32* ticks = &sm->player.game_simulation_ticks;
+    r3e_int32 t1 = *ticks;
     memcpy(&out, sm, sizeof(r3e_shared));   // ~tens of KB (includes all-drivers array), fine at 60 Hz
 
-    r3e_int32 t2 = sm->player.game_simulation_ticks;
+    r3e_int32 t2 = *ticks;
     if (t1 != t2)
         return FrameReadStatus::TornRetry;   // write in progress -> retry next tick
 
