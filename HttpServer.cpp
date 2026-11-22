@@ -223,6 +223,21 @@ void TabletReportServer::acceptLoop(TabletReportServer* self) {
         ::setsockopt(self->listenSocket_, SOL_SOCKET, SO_RCVTIMEO,
                      (const char*)&timeoutMs, sizeof(timeoutMs));
 
+        // Reap finished handlers before accepting. Without this the task list only
+        // ever grew: a tablet polling every ~3 s would accumulate thousands of
+        // completed futures (and their thread state) for the process lifetime.
+        {
+            std::lock_guard<std::mutex> lock(self->threadsMutex_);
+            std::vector<std::future<void>> live;
+            live.reserve(self->handlerTasks_.size());
+            for (auto& f : self->handlerTasks_) {
+                if (f.wait_for(std::chrono::seconds(0)) == std::future_status::timeout)
+                    live.push_back(std::move(f));   // still running — keep it
+                // else: ready -> destructor of the moved-out future reaps the thread
+            }
+            self->handlerTasks_.swap(live);
+        }
+
         SOCKET clientSock = ::accept(self->listenSocket_, nullptr, nullptr);
         if (clientSock == INVALID_SOCKET) {
             int err = WSAGetLastError();
@@ -235,7 +250,8 @@ void TabletReportServer::acceptLoop(TabletReportServer* self) {
                 self->activeHandlers_.fetch_sub(1);
             } else {
                 std::lock_guard<std::mutex> lock(self->threadsMutex_);
-                self->handlerThreads_.emplace_back(handleConnection, clientSock, self);
+                self->handlerTasks_.emplace_back(
+                    std::async(std::launch::async, handleConnection, clientSock, self));
             }
         }
     }
@@ -295,13 +311,13 @@ void TabletReportServer::stop() {
         acceptThread_.join();            // bounded: the loop polls running_ every <=500 ms
     }
 
-    // Join all handler threads to prevent access violations on exit
+    // Wait for all in-flight handlers to finish before tearing down.
     {
         std::lock_guard<std::mutex> lock(threadsMutex_);
-        for (auto& t : handlerThreads_) {
-            if (t.joinable()) t.join();
+        for (auto& f : handlerTasks_) {
+            if (f.valid()) f.wait();
         }
-        handlerThreads_.clear();
+        handlerTasks_.clear();
     }
 
     if (wsaHeld_) { wsaHeld_ = false; releaseWsa(); }   // last instance down -> WSACleanup inside here, exactly once per start()

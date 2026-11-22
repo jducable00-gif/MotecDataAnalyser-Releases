@@ -22,6 +22,7 @@
 #include <ws2tcpip.h>
 
 #include <atomic>
+#include <future>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -68,8 +69,10 @@ private:
     std::atomic<bool> running_{false};
     bool wsaHeld_ = false;   // set in start(), cleared by the first stop() that runs — plain bool: only touched on the UI thread
     std::atomic<int> activeHandlers_{0};   // bounded to kMaxConcurrentConnections
-    std::vector<std::thread> handlerThreads_; // track handlers for graceful join
-    std::mutex threadsMutex_;                // guards handlerThreads_
+    // One future per in-flight handler. Finished futures are pruned opportunistically
+    // in the accept loop so the vector stays bounded (it does NOT grow forever).
+    std::vector<std::future<void>> handlerTasks_; // track handlers for graceful join
+    std::mutex threadsMutex_;                // guards handlerTasks_
 
     mutable std::mutex payloadMutex_;      // guards payload_, version_ (read by handlers)
     std::string payload_;                  // current JSON document, empty doc at startup
