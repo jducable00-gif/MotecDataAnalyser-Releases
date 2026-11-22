@@ -337,11 +337,13 @@ static const std::unordered_map<string, ValueSink>& AliasDispatchMapExtra() {
 }
 
 // Human-readable profile name for warning messages (no shared helper exists yet).
+// The strings must match the "profile" keys in MotecDataAnalyser.mapping.json.
 static const char* ProfileName(ChannelProfile p) {
     switch (p) {
         case ChannelProfile::EvoM1:   return "EvoM1";
         case ChannelProfile::AMS2:    return "AMS2";  // Generic == AMS2
         case ChannelProfile::Pmr:     return "Pmr";
+        case ChannelProfile::R3e:     return "R3E";
         default:                      return "?";
     }
 }
