@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <iomanip>
 #include <set>
 #include <sstream>
 #include <utility>
@@ -341,6 +342,26 @@ LapStats averageSelectedLaps(const std::vector<const LapStats*>& selected) {
     writeMeanRate(average.brakeDamageLR,  accBrakeDmgLR);
     writeMeanRate(average.brakeDamageRR,  accBrakeDmgRR);
     writeMeanRate(average.clutchWear,     accClutch);
+
+    // Track-corner segmentation (Stage 2a). Pool per-lap corner lists by
+    // CornerKey so the report sees one entry per corner across the selected
+    // laps (spec 5.3.2). Nothing else in this function touches corners, so
+    // when the feature is off both vectors are empty and this is a no-op.
+    {
+        CornerTier tier = CornerTier::CharacterBucket;
+        for (std::size_t i = 0; i < selected.size(); ++i) {
+            if (selected[i]->corners.empty())
+                continue;
+            if (!poolCorners(average.corners, selected[i]->corners, tier)) {
+                // Mixed identity tiers cannot be pooled without producing two
+                // entries per corner. Drop the corner data rather than report
+                // a table that would be wrong.
+                average.corners.clear();
+                break;
+            }
+        }
+        average.cornerTierUsed = tier;
+    }
 
     return average;
 }
@@ -881,6 +902,76 @@ static std::string buildDiagnosticsSection(const std::vector<DiagnosticFinding>&
     return out;
 }
 
+// Renders the Stage 2a per-corner table into the Diagnostics section.
+//
+// Evidence only: no causes, no recommendations (that is Stage 2b). Returns ""
+// when the lap has no corner data, which is the case whenever
+// [CornerSegmentation] enabled=0, so the section stays byte-identical to
+// pre-Stage-2 output (spec 12.1).
+static std::string buildCornerTable(const std::vector<CornerEvidence>& evidence,
+                                    ReportLanguage language) {
+    if (evidence.empty()) return "";
+    const bool fr = (language == ReportLanguage::French);
+
+    // ASCII only: bcc32c encodes narrow literals as CP1252 and the memo/JSON
+    // paths are ANSI, same rule as the rest of this file ("deg C" above).
+    std::ostringstream out;
+    out << (fr ? "ANALYSE PAR COURBE (preuves, pas de recommandation)\n"
+               : "PER-CORNER ANALYSIS (evidence only, no recommendations)\n");
+    out << "-----------------------------------------------------------\n";
+
+    for (std::size_t i = 0; i < evidence.size(); ++i) {
+        const CornerEvidence& e = evidence[i];
+        const CornerStats& c    = e.pooled;
+
+        std::ostringstream name;
+        if (e.key.sequenceIndex > 0) name << "T" << e.key.sequenceIndex;
+        else                         name << cornerClassName(e.cls);
+
+        out << name.str() << "  " << cornerClassName(e.cls);
+        if (c.directionConflict)
+            out << (fr ? " (direction incertaine)" : " (direction uncertain)");
+        out << "\n";
+
+        // Time share is the lap-level weight: the corners that dominate this
+        // line are the ones any future setup change must satisfy first.
+        out << "  " << (fr ? "Part du temps : " : "Time share: ")
+            << std::fixed << std::setprecision(1) << (e.timeShare * 100.0) << " %"
+            << "  (" << std::setprecision(1) << c.durationSec << " s)\n";
+
+        out << "  " << (fr ? "Vitesse mini : " : "Min speed: ");
+        if (std::isfinite(c.minSpeedKmh)) out << std::setprecision(0) << c.minSpeedKmh << " km/h";
+        else                              out << "n/a";
+
+        out << "  " << (fr ? "Apex latG : " : "Apex latG: ");
+        if (c.apexLatG.count > 0) out << std::setprecision(2) << c.apexLatG.average();
+        else                      out << "n/a";
+
+        out << "  " << (fr ? "Sortie : " : "Exit: ");
+        if (c.exitSpeed.count > 0) out << std::setprecision(0) << c.exitSpeed.average() << " km/h";
+        else                       out << "n/a";
+        out << "\n";
+
+        std::ostringstream obs;
+        obs << "  " << (fr ? "Observee sur : " : "Observed in: ")
+            << e.lapsObserved << " / " << e.totalValidLaps
+            << (fr ? " tours valides" : " valid laps")
+            << "  |  " << (fr ? "confiance : " : "confidence: ")
+            << std::setprecision(2) << e.confidence;
+        out << obs.str() << "\n";
+
+        for (std::size_t k = 0; k < e.caveats.size(); ++k)
+            out << "  ! " << e.caveats[k] << "\n";
+
+        if (i + 1 < evidence.size()) out << "\n";
+    }
+
+    out << "\n" << (fr
+        ? "La part du temps est le poids utilise pour equilibrer la voiture sur le tour."
+        : "Time share is the weight used to balance the car around the lap.");
+    return out.str();
+}
+
 // --- Helper: re-run gate check to determine if ANY finding emitted a categorical rec --
 static bool anyFindingHasCategoricalRec(const std::vector<DiagnosticFinding>& diagFindings,
                                         const DataProvider& provider,
@@ -1012,6 +1103,27 @@ ReportResult LapReportGenerator::generate(const LapStats& lap,
             SectionData& ddata = result[ReportSection::Diagnostics];
             ddata.content         = buildDiagnosticsSection(diagFindings, diagProvider, profile, language);
             ddata.hasRecommendation = anyFindingHasCategoricalRec(diagFindings, diagProvider, profile);
+        }
+
+        // Stage 2a: per-corner evidence appended to the same section. Empty
+        // when [CornerSegmentation] enabled=0, so nothing changes by default.
+        if (lap.cornersAvailable()) {
+            CornerEvidenceOptions evOpts;
+            evOpts.tier2ConfidenceCap = g_thresholds.cornerTier2ConfidenceCap;
+            evOpts.minLapsReproduced  = g_thresholds.cornerMinLapsReproduced;
+            evOpts.latGHighClassMin   = g_thresholds.cornerHighLatGClassMin;
+            evOpts.latGMediumClassMin = g_thresholds.cornerLowLatGClassMax;
+            const std::vector<CornerEvidence> evidence =
+                buildCornerEvidence(lap.corners,
+                                    selection ? static_cast<int>(selection->includedLaps.size()) : 1,
+                                    evOpts);
+            const std::string table = buildCornerTable(evidence, language);
+            if (!table.empty()) {
+                SectionData& ddata = result[ReportSection::Diagnostics];
+                if (!ddata.content.empty())
+                    ddata.content += "\n\n";
+                ddata.content += table + "\n";
+            }
         }
     }
 

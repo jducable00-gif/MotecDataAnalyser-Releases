@@ -25,6 +25,7 @@
 #include <vector>
 
 #include "LapReportGenerator.h"
+#include "CornerIdentity.h"   // CornerKey / CornerTier / CornerClass + track-id helpers
 
 enum class ChannelProfile {
     EvoM1 = 0,
@@ -1051,6 +1052,13 @@ struct DiagnosticFinding {
     std::vector<AnalysisAlias> missingChannels;  // traceability: optional channels that were absent
     std::vector<std::string> confounders;        // e.g. "ABS active on 40% of braking samples"
     std::string phaseWindow;         // human-readable context, e.g. "corner exit"
+
+    // Track corner this finding was measured in (Stage 2a). Default-constructed
+    // means "lap-level, not corner-scoped" — every pre-Stage-2 detector leaves it
+    // untouched, so the Diagnostics section is unchanged until a rule fills it in.
+    // Not rendered yet; 2b attributes advice to it.
+    CornerKey corner;
+    bool hasCorner = false;           // explicit, because a valid key can be all-default
 
     bool empty() const { return symptomId.empty(); }
 };

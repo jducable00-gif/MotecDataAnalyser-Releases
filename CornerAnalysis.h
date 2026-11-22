@@ -20,135 +20,11 @@
 #include <cmath>
 #include <cstddef>
 #include <limits>
+#include <sstream>
 #include <string>
 #include <vector>
 
-// ============================================================================
-// Corner identity tiers (spec 5.2). Attempted in order; degrade explicitly.
-// ============================================================================
-enum class CornerTier : unsigned char {
-    Geometric = 0,        // XYZ polyline: apex position + arc-length ordering
-    EventSequence = 1,    // latG/steer onset sequence + distance-ratio fingerprint
-    CharacterBucket = 2   // anonymous Low/Medium/High x Left/Right buckets
-};
-
-// Tier 3 buckets; also the aggregation key for lap-level tendency.
-enum class CornerClass : unsigned char {
-    Unknown = 0,
-    LowLeft, LowRight,
-    MediumLeft, MediumRight,
-    HighLeft, HighRight
-};
-
-inline const char* cornerClassName(CornerClass c) {
-    switch (c) {
-        case CornerClass::LowLeft:      return "LowLeft";
-        case CornerClass::LowRight:     return "LowRight";
-        case CornerClass::MediumLeft:   return "MediumLeft";
-        case CornerClass::MediumRight:  return "MediumRight";
-        case CornerClass::HighLeft:     return "HighLeft";
-        case CornerClass::HighRight:    return "HighRight";
-        default:                        return "Unknown";
-    }
-}
-
-// True when a *normalised* track id is unusable as a pooling key
-// (spec 5.3.1 item 3). A key built from a placeholder silently pools
-// unrelated sessions together.
-inline bool isPlaceholderTrackId(const std::string& id) {
-    static const char* const kPlaceholders[] = {
-        "unknown", "unknown_circuit", "unknown_track", "unknown_track_name",
-        "n_a", "none", "null", "empty", "default", "test"
-    };
-    for (std::size_t i = 0; i < sizeof(kPlaceholders) / sizeof(kPlaceholders[0]); ++i)
-        if (id == kPlaceholders[i]) return true;
-    return false;
-}
-
-inline bool isUnusableTrackId(const std::string& trackId) {
-    return trackId.empty() || isPlaceholderTrackId(trackId);
-}
-
-// Normalises the free-text LapStats::trackName into a pooling key
-// (spec 5.3.1 item 1). Deterministic, no data file:
-//   - anything in parentheses is dropped ("Silverstone (GP)" -> "silverstone")
-//   - every run of non-alphanumeric characters becomes a single '_'
-//   - ASCII casefold, then leading/trailing '_' trimmed
-//   - placeholders ("Unknown circuit", "N/A", ...) collapse to ""
-// Catches "Silverstone GP" vs "Silverstone_GP" but NOT two layouts that
-// share a name - that is what deriveLayoutId() is for.
-inline std::string normaliseTrackId(const std::string& name) {
-    std::string out;
-    out.reserve(name.size());
-    bool pendingSep = false;
-    bool inParens = false;
-    for (std::size_t i = 0; i < name.size(); ++i) {
-        const unsigned char c = static_cast<unsigned char>(name[i]);
-        if (c == '(' || c == '[') { inParens = true; continue; }
-        if (c == ')' || c == ']') { inParens = false; continue; }
-        if (inParens) continue;
-        bool alnum = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
-        if (alnum) {
-            if (pendingSep && !out.empty()) out += '_';
-            pendingSep = false;
-            out += static_cast<char>((c >= 'A' && c <= 'Z') ? (c - 'A' + 'a') : c);
-        } else {
-            pendingSep = true;
-        }
-    }
-    if (isPlaceholderTrackId(out)) return std::string();
-    return out;
-}
-
-// Derives layoutId from geometry rather than from the name (spec 5.3.1 item
-// 2): two layouts of one circuit differ in lap length, so a rounded arc
-// length plus the start/finish heading distinguishes them without a track
-// database. Buckets are deliberately coarse (10 m, 15 deg) because GPS and
-// dead-reckoned positions drift between sessions; a too-tight bucket splits
-// one layout into two, which is the failure this must avoid.
-// Returns "" when either input is not finite - the caller must then degrade
-// to a lower tier instead of keying on a meaningless fingerprint.
-inline std::string deriveLayoutId(double lapArcLengthM, double startHeadingDeg) {
-    if (!std::isfinite(lapArcLengthM) || !std::isfinite(startHeadingDeg)) return std::string();
-    if (lapArcLengthM <= 0.0) return std::string();
-    long lengthBucket = static_cast<long>(std::lround(lapArcLengthM / 10.0));
-    // Wrap into [0,360) before bucketing so 359 deg and 1 deg are adjacent.
-    double heading = std::fmod(startHeadingDeg, 360.0);
-    if (heading < 0.0) heading += 360.0;
-    long headingBucket = static_cast<long>(std::lround(heading / 15.0)) % 24;
-    return "L" + std::to_string(lengthBucket) + "H" + std::to_string(headingBucket);
-}
-
-// ============================================================================
-// CornerKey - stable enough that "T7" in next week's file is the same T7.
-// ============================================================================
-struct CornerKey {
-    std::string trackId;
-    std::string layoutId;
-    int sequenceIndex = -1;             // 1-based T1..Tn; -1 for CharacterBucket
-    CornerClass cls = CornerClass::Unknown;
-    int apexX = 0, apexZ = 0;           // rounded metres; 0 for Tier 2/3
-    CornerTier tier = CornerTier::EventSequence;
-
-    bool sameIdentityAs(const CornerKey& o) const {
-        return trackId == o.trackId && layoutId == o.layoutId &&
-               sequenceIndex == o.sequenceIndex && cls == o.cls &&
-               apexX == o.apexX && apexZ == o.apexZ && tier == o.tier;
-    }
-    bool operator==(const CornerKey& o) const { return sameIdentityAs(o); }
-    bool operator!=(const CornerKey& o) const { return !sameIdentityAs(o); }
-
-    // Strict weak ordering for std::map pooling.
-    bool operator<(const CornerKey& o) const {
-        if (trackId        != o.trackId)        return trackId < o.trackId;
-        if (layoutId       != o.layoutId)       return layoutId < o.layoutId;
-        if (sequenceIndex  != o.sequenceIndex)  return sequenceIndex < o.sequenceIndex;
-        if (cls            != o.cls)            return cls < o.cls;
-        if (apexX          != o.apexX)          return apexX < o.apexX;
-        if (apexZ          != o.apexZ)          return apexZ < o.apexZ;
-        return tier < o.tier;
-    }
-};
+#include "CornerIdentity.h"
 
 // ============================================================================
 // LapGeometry - what a lap accumulates from the position channels.
@@ -359,4 +235,132 @@ inline CornerClass classifyCornerClass(double meanAbsLatG,
     if (meanAbsLatG >= latGMediumMin)
         return leftHander ? CornerClass::MediumLeft : CornerClass::MediumRight;
     return leftHander ? CornerClass::LowLeft : CornerClass::LowRight;
+}
+
+// ============================================================================
+// poolCorners - merge one lap's corner list into a per-corner accumulation
+// across laps (spec 5.3.2). Keyed, so a corner that only appears in some laps
+// never drags the others down; CornerStats::merge() no-ops on a key mismatch,
+// which is why Tier 3 buckets must be keyed on cls with sequenceIndex == -1.
+//
+// `out` must be empty on the first call for a report; it is then reused as the
+// accumulator. Returns false (and leaves `out` untouched) when a lap's corners
+// use a different identity tier than the first lap - pooling Tier 1 and Tier 3
+// keys would silently produce two entries per corner.
+// ============================================================================
+inline bool poolCorners(std::vector<CornerStats>& out,
+                        const std::vector<CornerStats>& lapCorners,
+                        CornerTier& tierInOut) {
+    if (lapCorners.empty())
+        return true;
+    if (!out.empty() && out.front().key.tier != lapCorners.front().key.tier)
+        return false;
+    tierInOut = lapCorners.front().key.tier;
+
+    for (std::size_t i = 0; i < lapCorners.size(); ++i) {
+        const CornerStats& src = lapCorners[i];
+        bool merged = false;
+        for (std::size_t j = 0; j < out.size(); ++j) {
+            if (out[j].key.sameIdentityAs(src.key)) {
+                out[j].merge(src);
+                merged = true;
+                break;
+            }
+        }
+        if (!merged)
+            out.push_back(src);
+    }
+    return true;
+}
+
+// Tunables for buildCornerEvidence, mirroring the [CornerSegmentation] keys.
+// Passed in rather than read from g_thresholds so this stays testable without
+// global state (the corner harness owns its own Thresholds instance).
+struct CornerEvidenceOptions {
+    double tier2ConfidenceCap   = 0.65;
+    int    minLapsReproduced    = 3;
+    double latGMediumClassMin   = 0.50;   // cornerLowLatGClassMax
+    double latGHighClassMin     = 0.90;   // cornerHighLatGClassMin
+};
+
+// Turns pooled CornerStats into the reportable CornerEvidence set: time shares,
+// class, confidence and the caveats spec 6 requires. Pure function of its
+// inputs - no thresholds, no I/O.
+//
+// lapsObserved comes from apexLatG.count: buildDraft() adds exactly one apex
+// sample per corner per lap, so that count IS the number of laps the corner
+// was seen in.
+inline std::vector<CornerEvidence> buildCornerEvidence(
+        const std::vector<CornerStats>& pooled,
+        int totalValidLaps,
+        const CornerEvidenceOptions& opts = CornerEvidenceOptions()) {
+    std::vector<CornerEvidence> out;
+    if (pooled.empty())
+        return out;
+
+    double totalDurationSec = 0.0;
+    for (std::size_t i = 0; i < pooled.size(); ++i)
+        if (std::isfinite(pooled[i].durationSec) && pooled[i].durationSec > 0.0)
+            totalDurationSec += pooled[i].durationSec;
+
+    out.reserve(pooled.size());
+    for (std::size_t i = 0; i < pooled.size(); ++i) {
+        const CornerStats& c = pooled[i];
+        CornerEvidence e;
+        e.key            = c.key;
+        e.pooled         = c;
+        e.cls            = c.key.cls;
+        e.totalValidLaps = totalValidLaps;
+        e.lapsObserved   = static_cast<int>(c.apexLatG.count);
+
+        if (e.cls == CornerClass::Unknown)
+            e.cls = classifyCornerClass(c.meanAbsApexLatG(), c.isLeftHander,
+                                        opts.latGMediumClassMin, opts.latGHighClassMin);
+
+        e.timeShare = (totalDurationSec > 0.0 && std::isfinite(c.durationSec))
+            ? c.durationSec / totalDurationSec : 0.0;
+
+        // Spec 6: reproduce across laps or it is not a tendency. Two factors,
+        // both saturating at 1, so a corner seen in 2 of 8 laps scores low on
+        // reproduction and one seen in 8 of 8 scores full.
+        double conf = 1.0;
+        if (totalValidLaps > 0)
+            conf *= std::min(1.0, static_cast<double>(e.lapsObserved) / totalValidLaps);
+        if (opts.minLapsReproduced > 0)
+            conf *= std::min(1.0, static_cast<double>(e.lapsObserved) / opts.minLapsReproduced);
+
+        // A non-geometric identity is inferred, so the corner's name may not
+        // survive a different layout or simulator. Spec 6 caps Tier 2
+        // explicitly; Tier 3 is strictly weaker, so it gets the same cap.
+        if (c.key.tier != CornerTier::Geometric) {
+            conf = std::min(conf, opts.tier2ConfidenceCap);
+            std::ostringstream oss;
+            oss << "corner identity inferred (Tier "
+                << (c.key.tier == CornerTier::EventSequence ? 2 : 3)
+                << ") - corner names may not match another session";
+            e.caveats.push_back(oss.str());
+        }
+
+        if (c.directionConflict) {
+            conf = std::min(conf, opts.tier2ConfidenceCap);
+            e.caveats.push_back("merged corners disagree on left/right");
+        }
+
+        if (opts.minLapsReproduced > 0 && e.lapsObserved < opts.minLapsReproduced) {
+            std::ostringstream oss;
+            oss << "observed in " << e.lapsObserved << " of " << totalValidLaps
+                << " valid laps - reported as observed, not as a tendency";
+            e.caveats.push_back(oss.str());
+        }
+
+        e.confidence = std::max(0.0, std::min(1.0, conf));
+        out.push_back(std::move(e));
+    }
+
+    // Deterministic report order: sequence index where it exists, else class.
+    std::sort(out.begin(), out.end(),
+              [](const CornerEvidence& a, const CornerEvidence& b) {
+                  return a.key < b.key;
+              });
+    return out;
 }

@@ -12,6 +12,8 @@
 //    F. Corner class boundaries (spec 5.2 Tier 3).
 //    G. Absent channels stay empty rather than becoming zero.
 //    H. Feature off by default (spec 12.1).
+//    J. poolCorners() tier guard + buildCornerEvidence(): time shares, laps
+//       observed, confidence factors, Tier 3 cap and caveats (spec 5.3.2 / 6).
 //
 //  Pure ASCII on purpose (bcc32c encodes narrow literals as CP1252).
 //  This harness owns g_thresholds (analyze_motec_setup.cpp is not linked).
@@ -494,6 +496,110 @@ static void testDisabledByDefault() {
     CHECK(lap.trackId() == "spa_francorchamps");
 }
 
+// ===========================================================================
+// J. Cross-lap pooling helper + evidence metadata (spec 5.3.2 / 6)
+// ===========================================================================
+static void testPoolAndEvidence() {
+    StreamBuilder full;
+    buildTwoCorners(full);
+    StreamBuilder onlyFirst;
+    onlyFirst.straight(100);
+    onlyFirst.corner(40,  0.80,  10.0, 90.0);   // the left only
+    onlyFirst.straight(100);
+
+    std::vector<CornerStats> pooled;
+    CornerTier tier = CornerTier::CharacterBucket;
+
+    // Lap 1 has both corners; laps 2 and 3 only the first one.
+    {
+        CornerSegmenter seg;
+        seg.setTrackIdentity("silverstone", "L500H0");
+        feed(seg, full.samples());
+        CHECK(poolCorners(pooled, seg.finalize(1000.0, 0.0).corners, tier));
+    }
+    for (int lap = 0; lap < 2; ++lap) {
+        CornerSegmenter seg;
+        seg.setTrackIdentity("silverstone", "L500H0");
+        feed(seg, onlyFirst.samples());
+        CHECK(poolCorners(pooled, seg.finalize(1000.0, 0.0).corners, tier));
+    }
+
+    CHECK(pooled.size() == 2);
+    CHECK(tier == CornerTier::Geometric);
+
+    CornerEvidenceOptions opts;
+    const std::vector<CornerEvidence> ev = buildCornerEvidence(pooled, 3, opts);
+    CHECK(ev.size() == 2);
+    if (ev.size() != 2) return;
+
+    // Sorted by key, so T1 comes first.
+    CHECK(ev[0].key.sequenceIndex == 1);
+    CHECK(ev[1].key.sequenceIndex == 2);
+
+    // Time shares are a partition of the pooled corner time.
+    CHECK(std::fabs((ev[0].timeShare + ev[1].timeShare) - 1.0) < 1e-9);
+    // T1 is 3 laps of 3.9 s, T2 is 1 lap of 3.9 s.
+    CHECK(std::fabs(ev[0].timeShare - 0.75) < 1e-9);
+    CHECK(std::fabs(ev[1].timeShare - 0.25) < 1e-9);
+
+    CHECK(ev[0].lapsObserved == 3);
+    CHECK(ev[1].lapsObserved == 1);
+    CHECK(ev[0].totalValidLaps == 3);
+
+    // Class from mean |apex latG| against the passed-in bounds: 0.80 g is
+    // medium, 0.90 g is exactly at the high boundary.
+    CHECK(ev[0].cls == CornerClass::MediumLeft);
+    CHECK(ev[1].cls == CornerClass::HighRight);
+
+    // Spec 6: a corner seen in every valid lap and at least
+    // cornerMinLapsReproduced is a tendency, not a one-off.
+    CHECK(std::fabs(ev[0].confidence - 1.0) < 1e-9);
+    CHECK(ev[0].caveats.empty());
+
+    // A corner seen in 1 of 3 laps: reproduction factor 1/3, cross-lap factor
+    // 1/3 -> 1/9, and it must be labelled as observed rather than a tendency.
+    CHECK(std::fabs(ev[1].confidence - (1.0 / 9.0)) < 1e-9);
+    CHECK(ev[1].caveats.size() == 1);
+    CHECK(ev[1].caveats[0].find("observed in 1 of 3") != std::string::npos);
+
+    // Non-geometric identity is inferred, so confidence is capped and the
+    // caveat says the names may not match another session. Three laps so the
+    // reproduction factor is already 1.0 and the cap is what bites.
+    std::vector<CornerStats> tier3;
+    StreamBuilder noPos;
+    noPos.setPosition(false);
+    buildTwoCorners(noPos);
+    for (int lap = 0; lap < 3; ++lap) {
+        CornerSegmenter seg;
+        seg.setTrackIdentity("silverstone", "L500H0");
+        feed(seg, noPos.samples());
+        const CornerSegmenter::Result r = seg.finalize(1000.0, 0.0);
+        CHECK(r.tier == CornerTier::CharacterBucket);
+        CHECK(poolCorners(tier3, r.corners, tier));
+    }
+    CHECK(tier == CornerTier::CharacterBucket);
+    const std::vector<CornerEvidence> ev3 = buildCornerEvidence(tier3, 3, opts);
+    CHECK(ev3.size() == 2);
+    if (ev3.size() == 2) {
+        CHECK(std::fabs(ev3[0].confidence - opts.tier2ConfidenceCap) < 1e-12);
+        CHECK(ev3[0].caveats.size() == 1);
+        CHECK(ev3[0].caveats[0].find("identity inferred") != std::string::npos);
+        CHECK(ev3[0].caveats[0].find("Tier 3") != std::string::npos);
+        CHECK(ev3[0].key.tier == CornerTier::CharacterBucket);
+        CHECK(ev3[0].lapsObserved == 3);
+    }
+
+    // Mixing identity tiers must refuse rather than emit two entries per corner.
+    std::vector<CornerStats> mixed = pooled;
+    CHECK(poolCorners(mixed, tier3, tier) == false);
+    CHECK(mixed.size() == 2);
+
+    // Empty input is not an error.
+    std::vector<CornerStats> none;
+    CHECK(poolCorners(none, std::vector<CornerStats>(), tier));
+    CHECK(buildCornerEvidence(none, 0, opts).empty());
+}
+
 int main() {
     testSegmentationBasics();
     testRunAcceptance();
@@ -504,6 +610,7 @@ int main() {
     testAbsentChannels();
     testDirectionWithoutSteer();
     testDisabledByDefault();
+    testPoolAndEvidence();
 
     std::printf("corner_analysis: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
