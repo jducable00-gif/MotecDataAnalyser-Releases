@@ -109,7 +109,7 @@ There are **two** configuration files, both created next to the exe:
 1. `MotecDataAnalyser.thresholds.ini` — numeric analysis limits (the "when is this a problem?" values).
 2. `MotecDataAnalyser.rules.json` *(optional)* — symptom rules and per-cause weights; see below.
 
-> **There is no threshold editor in the UI.** To change any limit, close the app, edit the `.ini`, then restart it (changes are read once at startup). The `[SymptomWeights]` section of the same INI can override individual cause weights that came from the rules JSON.
+> **Thresholds are edited in the UI**: click **Settings** to open the threshold editor (General, Tyre, Handling, Thermal, Suspension and Brake tabs). Pressing **OK** updates the running values immediately and writes them back to `MotecDataAnalyser.thresholds.ini`. Editing the `.ini` by hand still works, but the app reads it once at startup, so restart it to pick up manual changes. The `[SymptomWeights]` section of the same INI can override individual cause weights that came from the rules JSON.
 
 ### `MotecDataAnalyser.thresholds.ini`
 Sections and a few representative keys (all values are plain numbers; units noted):
@@ -180,6 +180,3 @@ Copy it to one of those locations and rename without `.example`. If no rules fil
 ```
 
 See `AGENTS.md` for the full toolchain (Embarcadero C++ Builder 12 / Clang VCL), command-line build details, and packaging notes. Do **not** retarget to MSVC/MinGW/g++.
-#   M o t e c D a t a A n a l y s e r 
- 
- 
