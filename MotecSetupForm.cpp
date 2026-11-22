@@ -725,6 +725,28 @@ void saveDefaultThresholds()
 		ini->WriteFloat("PhaseSegmentation", "phaseSpeedDropPerSec", g_thresholds.phaseSpeedDropPerSec);
 		ini->WriteFloat("PhaseSegmentation", "phaseLayoutBiasMinRatio", g_thresholds.phaseLayoutBiasMinRatio);
 
+		// CornerSegmentation (Stage 2a)
+		ini->WriteInteger("CornerSegmentation", "Enabled", g_thresholds.cornerEnabled ? 1 : 0);
+		ini->WriteFloat("CornerSegmentation", "LatGMin", g_thresholds.cornerLatGMin);
+		ini->WriteFloat("CornerSegmentation", "MinDurationSec", g_thresholds.cornerMinDurationSec);
+		ini->WriteFloat("CornerSegmentation", "MergeGapSec", g_thresholds.cornerMergeGapSec);
+		ini->WriteInteger("CornerSegmentation", "MinSamples", g_thresholds.cornerMinSamples);
+		ini->WriteInteger("CornerSegmentation", "MinLapsReproduced", g_thresholds.cornerMinLapsReproduced);
+		ini->WriteFloat("CornerSegmentation", "Tier2ConfidenceCap", g_thresholds.cornerTier2ConfidenceCap);
+		ini->WriteFloat("CornerSegmentation", "HighLatGClassMin", g_thresholds.cornerHighLatGClassMin);
+		ini->WriteFloat("CornerSegmentation", "LowLatGClassMax", g_thresholds.cornerLowLatGClassMax);
+		ini->WriteInteger("CornerSegmentation", "BaselineMinCorners", g_thresholds.baselineMinCorners);
+		ini->WriteInteger("CornerSegmentation", "BaselineMinLaps", g_thresholds.baselineMinLaps);
+		ini->WriteFloat("CornerSegmentation", "FlagSigma", g_thresholds.flagSigma);
+		ini->WriteFloat("CornerSegmentation", "SteerUnstableMax", g_thresholds.steerUnstableMax);
+		// Only written once a real value exists. Persisting the 0.0 placeholder
+		// would make the next load treat "unset" as "deliberately zero", which
+		// would silently enable recommendations (spec 11).
+		if (g_thresholds.netRecommendationMinPresent)
+			ini->WriteFloat("CornerSegmentation", "NetRecommendationMin", g_thresholds.netRecommendationMin);
+		ini->WriteFloat("CornerSegmentation", "BenefitCostRatioMin", g_thresholds.benefitCostRatioMin);
+		ini->WriteInteger("CornerSegmentation", "MaxRecommendationsPerParam", g_thresholds.maxRecommendationsPerParam);
+
 		// Thermal
 		ini->WriteFloat("Thermal", "WaterTempMax", g_thresholds.waterTempMax);
 		ini->WriteFloat("Thermal", "OilTempMax", g_thresholds.oilTempMax);
@@ -900,6 +922,28 @@ void loadThresholdsPart1(TIniFile* ini)
 	g_thresholds.phaseBrakeDecelPeakMin = ini->ReadFloat("PhaseSegmentation", "phaseBrakeDecelPeakMin", g_thresholds.phaseBrakeDecelPeakMin);
 	g_thresholds.phaseSpeedDropPerSec   = ini->ReadFloat("PhaseSegmentation", "phaseSpeedDropPerSec",   g_thresholds.phaseSpeedDropPerSec);
 	g_thresholds.phaseLayoutBiasMinRatio= ini->ReadFloat("PhaseSegmentation", "phaseLayoutBiasMinRatio",g_thresholds.phaseLayoutBiasMinRatio);
+
+	// CornerSegmentation (Stage 2a)
+	g_thresholds.cornerEnabled          = ini->ReadInteger("CornerSegmentation", "Enabled", g_thresholds.cornerEnabled ? 1 : 0) != 0;
+	g_thresholds.cornerLatGMin          = ini->ReadFloat("CornerSegmentation", "LatGMin", g_thresholds.cornerLatGMin);
+	g_thresholds.cornerMinDurationSec   = ini->ReadFloat("CornerSegmentation", "MinDurationSec", g_thresholds.cornerMinDurationSec);
+	g_thresholds.cornerMergeGapSec      = ini->ReadFloat("CornerSegmentation", "MergeGapSec", g_thresholds.cornerMergeGapSec);
+	g_thresholds.cornerMinSamples       = ini->ReadInteger("CornerSegmentation", "MinSamples", g_thresholds.cornerMinSamples);
+	g_thresholds.cornerMinLapsReproduced= ini->ReadInteger("CornerSegmentation", "MinLapsReproduced", g_thresholds.cornerMinLapsReproduced);
+	g_thresholds.cornerTier2ConfidenceCap= ini->ReadFloat("CornerSegmentation", "Tier2ConfidenceCap", g_thresholds.cornerTier2ConfidenceCap);
+	g_thresholds.cornerHighLatGClassMin = ini->ReadFloat("CornerSegmentation", "HighLatGClassMin", g_thresholds.cornerHighLatGClassMin);
+	g_thresholds.cornerLowLatGClassMax  = ini->ReadFloat("CornerSegmentation", "LowLatGClassMax", g_thresholds.cornerLowLatGClassMax);
+	g_thresholds.baselineMinCorners     = ini->ReadInteger("CornerSegmentation", "BaselineMinCorners", g_thresholds.baselineMinCorners);
+	g_thresholds.baselineMinLaps        = ini->ReadInteger("CornerSegmentation", "BaselineMinLaps", g_thresholds.baselineMinLaps);
+	g_thresholds.flagSigma              = ini->ReadFloat("CornerSegmentation", "FlagSigma", g_thresholds.flagSigma);
+	g_thresholds.steerUnstableMax       = ini->ReadFloat("CornerSegmentation", "SteerUnstableMax", g_thresholds.steerUnstableMax);
+	// Absent key means "no recommendation threshold chosen yet" and the resolver
+	// must then emit nothing. Never fall back to a guessed number (spec 11).
+	g_thresholds.netRecommendationMinPresent = ini->ValueExists("CornerSegmentation", "NetRecommendationMin");
+	if (g_thresholds.netRecommendationMinPresent)
+		g_thresholds.netRecommendationMin = ini->ReadFloat("CornerSegmentation", "NetRecommendationMin", g_thresholds.netRecommendationMin);
+	g_thresholds.benefitCostRatioMin    = ini->ReadFloat("CornerSegmentation", "BenefitCostRatioMin", g_thresholds.benefitCostRatioMin);
+	g_thresholds.maxRecommendationsPerParam = ini->ReadInteger("CornerSegmentation", "MaxRecommendationsPerParam", g_thresholds.maxRecommendationsPerParam);
 }
 
 void loadThresholdsPart2(TIniFile* ini)

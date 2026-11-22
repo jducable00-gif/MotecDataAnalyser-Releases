@@ -123,6 +123,32 @@ struct Thresholds {
     double phaseSpeedDropPerSec     = 3.0;   // BrakingApproach/InitialBrake: speed must fall by at least this vs previous frame (km/h per sample interval)
     double phaseLayoutBiasMinRatio  = 2.5;   // L/R corner-count ratio above which the minority direction is a likely layout artifact
 
+    // Track-corner segmentation (Stage 2a, spec 11). Persisted in the
+    // [CornerSegmentation] INI section. cornerEnabled ships OFF: with it off,
+    // LapStats::corners stays empty and the report is byte-identical to
+    // pre-Stage-2 output (spec 12.1).
+    bool   cornerEnabled = false;
+    double cornerLatGMin          = 0.35;    // |latG| above which a corner has started (g)
+    double cornerMinDurationSec   = 1.20;    // shorter runs are noise, not corners
+    double cornerMergeGapSec      = 0.80;    // two runs closer than this are one corner
+    int    cornerMinSamples       = 25;      // below this, the corner emits no symptom
+    int    cornerMinLapsReproduced = 3;      // below this, report as single observation, not tendency
+    double cornerTier2ConfidenceCap = 0.65;  // cap when corner identity is inferred
+    double cornerHighLatGClassMin = 0.90;    // |latG| boundary for the High corner class
+    double cornerLowLatGClassMax  = 0.50;    // |latG| boundary for the Low corner class
+    int    baselineMinCorners     = 3;       // distinct corners in a class before a baseline is valid (spec 7.2)
+    int    baselineMinLaps        = 3;       // valid laps before a baseline is valid (spec 7.2)
+    double flagSigma              = 2.0;     // MAD-based deviation that flags a metric (spec 7.2)
+    double steerUnstableMax       = 8.0;     // steer spread (deg) above which rotation metrics are unreliable
+    double netRecommendationMin   = 0.0;     // 0.0 == key absent -> resolver emits NO recommendations (spec 11)
+    double benefitCostRatioMin    = 2.0;     // minimum benefit/cost to recommend
+    int    maxRecommendationsPerParam = 1;   // never emit two actions on one parameter
+
+    // True only when thresholds.ini actually carried netRecommendationMin.
+    // A stored 0.0 must not be mistaken for "unset", and an unset value must
+    // never be replaced by a guessed number (spec 11).
+    bool   netRecommendationMinPresent = false;
+
     // Thermal (C)
     double waterTempMax = 95.0;
     double oilTempMax = 115.0;
@@ -1554,6 +1580,7 @@ enum class RideHeightUnit {
 // header because CornerAnalysis.h needs StatSummary / PhaseAccumulator /
 // DamperWheelStats / kDrivingPhaseCount, and LapStats below holds the corners.
 #include "CornerAnalysis.h"
+#include "CornerSegmenter.h"
 
 // ===============================
 // LapStats (blind? + coh?rent MoTeC)

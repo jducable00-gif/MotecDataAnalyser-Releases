@@ -384,6 +384,37 @@ bool parseMotecLd(const std::string& path,
     std::vector<std::size_t> colCursor(columns.size(), 0);   // current sample index per column
     std::vector<int> colAccumulator(columns.size(), 0);      // Bresenham accumulator (master-Freq units)
 
+    // Session metadata comes from the decode header, so the track identity is
+    // known before the sample loop and can key the corner segmenter. Same
+    // "first non-empty column" rule the tail of this function uses.
+    std::string sessionTrackName;
+    for (const MotecColumnInfo& col : columns) {
+        if (!col.values.empty()) {
+            sessionTrackName = col.trackName;
+            break;
+        }
+    }
+
+    // Stage 2a corner segmentation. One segmenter reused for every lap: the
+    // sample stream is single-pass, so it is reset at each lap boundary rather
+    // than constructed per lap (spec 5.4 item 2).
+    CornerSegmenter segmenter;
+    segmenter.setTrackIdentity(normaliseTrackId(sessionTrackName), std::string());
+
+    // Copies this lap's corners into the lap and resets for the next one.
+    // No-op when the feature is off, which keeps output byte-identical
+    // to pre-Stage-2 (spec 12.1).
+    auto finalizeCorners = [&](LapStats& lap) {
+        if (!g_thresholds.cornerEnabled) return;
+        const CornerSegmenter::Result res =
+            segmenter.finalize(lap.lapArcLengthM(), lap.geometry.startHeadingDeg);
+        lap.corners = res.corners;
+        lap.cornerTierUsed = res.tier;
+        if (!res.corners.empty())
+            lap.layoutId = res.corners.front().key.layoutId;
+        segmenter.reset();
+    };
+
     for (std::size_t row = 0; row < sampleCount; ++row) {
         double timeValue = static_cast<double>(row) / static_cast<double>(masterFrequency);
         double beacon = 0.0;
@@ -402,6 +433,7 @@ bool parseMotecLd(const std::string& path,
 
         if (newLap && currentLap.rowCount > 0) {
             currentLap.endTime = previousTime;
+            finalizeCorners(currentLap);
             laps.push_back(currentLap);
             ++lapCounter;
             currentLap = LapStats();
@@ -434,6 +466,21 @@ bool parseMotecLd(const std::string& path,
         double sampleGpsLon = std::numeric_limits<double>::quiet_NaN();
         double sampleLapDistance = std::numeric_limits<double>::quiet_NaN();
         double sampleOdometerKm = std::numeric_limits<double>::quiet_NaN();
+        // Corner segmentation needs these per wheel, and unlike the suspension
+        // travels they had no per-row local (the rules only ever used the lap
+        // aggregates). NaN means "channel absent from this file".
+        double slipFrontLeft = std::numeric_limits<double>::quiet_NaN();
+        double slipFrontRight = std::numeric_limits<double>::quiet_NaN();
+        double slipRearLeft = std::numeric_limits<double>::quiet_NaN();
+        double slipRearRight = std::numeric_limits<double>::quiet_NaN();
+        double brakeTorqueFrontLeft = std::numeric_limits<double>::quiet_NaN();
+        double brakeTorqueFrontRight = std::numeric_limits<double>::quiet_NaN();
+        double brakeTorqueRearLeft = std::numeric_limits<double>::quiet_NaN();
+        double brakeTorqueRearRight = std::numeric_limits<double>::quiet_NaN();
+        double bumpStopFrontLeft = std::numeric_limits<double>::quiet_NaN();
+        double bumpStopFrontRight = std::numeric_limits<double>::quiet_NaN();
+        double bumpStopRearLeft = std::numeric_limits<double>::quiet_NaN();
+        double bumpStopRearRight = std::numeric_limits<double>::quiet_NaN();
 
         for (size_t i = 0; i < columns.size(); ++i) {
             const auto& values = columns[i].values;
@@ -550,8 +597,37 @@ bool parseMotecLd(const std::string& path,
                 std::abs(suspensionFrontLeft - suspensionFrontRight),
                 std::abs(suspensionRearLeft - suspensionRearRight));
         }
+        const std::size_t handlingBefore = currentLap.handlingSampleTotal;
         currentLap.addHandlingSample(sampleSteer, sampleYaw, sampleLatG, sampleLongG,
                                      sampleBrake, sampleThrottle, suspensionAsymmetry, sampleSpeed);
+
+        // Stage 2a: feed the corner segmenter. Fed here rather than from inside
+        // addHandlingSample() because that call rejects a row unless steer, yaw,
+        // latG AND longG are all finite — a file with latG but no longG would
+        // then yield zero corners.
+        if (g_thresholds.cornerEnabled) {
+            CornerSample cs;
+            cs.tSec     = timeValue;
+            cs.latG     = sampleLatG;
+            cs.yawDps   = sampleYaw;
+            cs.steerDeg = sampleSteer;
+            cs.speedKmh = sampleSpeed;
+            cs.x = samplePosX; cs.y = samplePosY; cs.z = samplePosZ;
+            // Phase verdict for THIS frame. addHandlingSample() stores it in
+            // currentPhase, but leaves it stale when it rejects the row, so
+            // only trust it when the sample count actually advanced.
+            if (currentLap.handlingSampleTotal > handlingBefore)
+                cs.phase = static_cast<int>(currentLap.currentPhase);
+            cs.travelLF = suspensionFrontLeft; cs.travelRF = suspensionFrontRight;
+            cs.travelLR = suspensionRearLeft;  cs.travelRR = suspensionRearRight;
+            cs.slipLF = slipFrontLeft; cs.slipRF = slipFrontRight;
+            cs.slipLR = slipRearLeft;  cs.slipRR = slipRearRight;
+            cs.brakeTorqueLF = brakeTorqueFrontLeft; cs.brakeTorqueRF = brakeTorqueFrontRight;
+            cs.brakeTorqueLR = brakeTorqueRearLeft;  cs.brakeTorqueRR = brakeTorqueRearRight;
+            cs.bumpStopLF = bumpStopFrontLeft; cs.bumpStopRF = bumpStopFrontRight;
+            cs.bumpStopLR = bumpStopRearLeft;  cs.bumpStopRR = bumpStopRearRight;
+            segmenter.addSample(cs);
+        }
 
         // Track geometry for corner segmentation. Cheap: one distance per row,
         // no storage growth (spec 12.2).
@@ -570,6 +646,7 @@ bool parseMotecLd(const std::string& path,
 
     if (currentLap.rowCount > 0) {
         currentLap.endTime = previousTime;
+        finalizeCorners(currentLap);
         laps.push_back(currentLap);
     }
 

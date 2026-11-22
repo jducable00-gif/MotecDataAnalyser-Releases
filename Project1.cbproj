@@ -211,6 +211,9 @@
         <None Include="CornerAnalysis.h">
             <BuildOrder>42</BuildOrder>
         </None>
+        <None Include="CornerSegmenter.h">
+            <BuildOrder>43</BuildOrder>
+        </None>
         <CppCompile Include="HttpServer.cpp">
             <DependentOn>HttpServer.h</DependentOn>
             <BuildOrder>21</BuildOrder>
