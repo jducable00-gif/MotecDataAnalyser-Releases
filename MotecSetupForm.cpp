@@ -4450,6 +4450,11 @@ void __fastcall TFormMotecSetup::loadReleaseInfoCache()
 		const std::string cachedBody = normalizeReleaseBodyLineEndings(WideStringToUtf8(settings->ReadString("ReleaseInfo", "Body", "")));
 		m_latestRelease.body         = cachedBody;
 		m_latestRelease.assetUrl    = WideStringToUtf8(settings->ReadString("ReleaseInfo", "Asset", ""));
+		m_latestRelease.sha256      = WideStringToUtf8(settings->ReadString("ReleaseInfo", "Sha256", ""));
+		// Cache ecrit avant l'existence de la cle Sha256 : l'empreinte est aussi dans
+		// le corps mis en cache, on la re-extrait plutot que de refuser l'update.
+		if (m_latestRelease.sha256.empty())
+			extractSha256FromReleaseBody(m_latestRelease.body, m_latestRelease.sha256);
 		m_hasCachedRelease = !m_latestRelease.empty();   // tag présent => cache utile
 		for (int i = 0; i < 8; ++i) {   // tags refuses : pas de re-proposition au demarrage suivant non plus
 			m_declinedUpdateTags[i] = WideStringToUtf8(settings->ReadString("ReleaseInfo", ("Declined" + IntToStr(i)).c_str(), ""));
@@ -4470,6 +4475,7 @@ void __fastcall TFormMotecSetup::saveReleaseInfoCache(const AppRelease& rel)
 		settings->WriteString("ReleaseInfo", "PublishedAt", Utf8ToWideString(rel.publishedAt));
 		settings->WriteString("ReleaseInfo", "Body",        Utf8ToWideString(rel.body));
 		settings->WriteString("ReleaseInfo", "Asset",       Utf8ToWideString(rel.assetUrl));
+		settings->WriteString("ReleaseInfo", "Sha256",      Utf8ToWideString(rel.sha256));
 	} __finally {
 		delete settings;
 	}
@@ -4544,6 +4550,7 @@ void __fastcall TFormMotecSetup::startSelfUpdate(TButton* progressBtn)
 
 	const std::string urlUtf8 = m_latestRelease.assetUrl;   // copie locale : le thread ne lit pas de membre du form apres detach().
 	const std::string mappingUrlUtf8 = m_latestRelease.mappingUrl;   // URL raw.githubusercontent.com pour MotecDataAnalyser.mapping.json ("" si indisponible).
+	const std::string releaseSha256  = m_latestRelease.sha256;       // empreinte publiee par le release ; vide => swap refuse.
 	if (urlUtf8.empty()) { MessageBoxW(NULL, L"No update asset URL available.", L"Update", MB_ICONWARNING); return; }
 
 	m_updateProgress->received.store(0);
@@ -4555,7 +4562,7 @@ void __fastcall TFormMotecSetup::startSelfUpdate(TButton* progressBtn)
 	// fermer la fenetre en plein telechargement ne peut plus le faire ecrire dans des
 	// membres liberes.
 	std::shared_ptr<SelfUpdateState> progress = m_updateProgress;
-	std::thread([urlUtf8, mappingUrlUtf8, exeDirW, newExeW, oldExeW, curExeW, progress]() {
+	std::thread([urlUtf8, mappingUrlUtf8, releaseSha256, exeDirW, newExeW, oldExeW, curExeW, progress]() {
 		ReleaseInfoLog("startSelfUpdate worker: download begin");   // trace : le thread a bien demarre
 		bool ok = downloadReleaseAsset(urlUtf8, newExeW, [progress](long long rec, long long tot) {   // thread HTTP : ne touche pas au VCL.
 			progress->received.store(rec);
@@ -4567,6 +4574,23 @@ void __fastcall TFormMotecSetup::startSelfUpdate(TButton* progressBtn)
 			DeleteFileW(newExeW.c_str()); progress->state.store(3); return; }
 
 		ReleaseInfoLog("startSelfUpdate worker: download OK -> swap phase (MoveFileEx + CreateProcess /updated)");
+
+		// Garance d'integrite : l'empreinte publiee dans le corps du release doit correspondre
+		// a l'exe telechargee AVANT tout echange. Sans empreinte publiee, on refuse : TLS +
+		// GitHub ne suffisent pas a prouver que le binaire est intact (asset remplace, proxy,
+		// decharge tronquee passe inapercue sinon). state=3 -> le timer affiche l'erreur.
+		{
+			const std::string expected = releaseSha256;
+			if (expected.empty()) {
+				ReleaseInfoLog("startSelfUpdate worker: REFUSING swap - release publishes no sha256 digest");
+				DeleteFileW(newExeW.c_str()); progress->failIntegrity.store(1); progress->state.store(3); return;
+			}
+			if (!fileMatchesSha256(newExeW, expected)) {
+				ReleaseInfoLog("startSelfUpdate worker: REFUSING swap - sha256 mismatch (tampered or corrupt download)");
+				DeleteFileW(newExeW.c_str()); progress->failIntegrity.store(1); progress->state.store(3); return;
+			}
+			ReleaseInfoLog("startSelfUpdate worker: sha256 verified");
+		}
 
 		// Telecharge aussi MotecDataAnalyser.mapping.json (version-matched). Echec non bloquant:
 		// si le json ne peut pas etre telecharge, l app utilisera son fichier local existant.
@@ -4730,14 +4754,23 @@ void __fastcall TFormMotecSetup::ReleasePollTimerTimer(TObject *Sender)
 	}
 	if (state == 3) {                           // echec update : signaler puis re-activer
 		const std::string tag = m_latestRelease.tagName;   // copie locale avant le reset.
+		const bool integrity = m_updateProgress->failIntegrity.load() != 0;
 		m_updateProgress->state.store(0); state = 0;         // RESET AVANT la boite modale : TTimer re-entre dans sa pompe de messages, sans ce reset les popups se multipliaient (~6).
+		m_updateProgress->failIntegrity.store(0);
 		if (!tag.empty() && m_lastFailedTag != tag) {       // anti-spam : une seule alerte d echec par release.
 			m_lastFailedTag = tag;
 			const bool isFr = ReadReportLanguageSetting() == ReportLanguage::French;
-			MessageBox(NULL,
-				isFr ? L"Echec de la mise a jour. Verifiez votre connexion et retentez."
-				     : L"Update failed. Check your connection and try again.",
-				isFr ? L"Mise a jour" : L"Update", MB_OK | MB_ICONWARNING);
+			if (integrity) {   // le telechargement est refuse, pas de chance qu'il se corrige en retentant
+				MessageBox(NULL,
+					isFr ? L"Mise a jour annulee : l'integrite du fichier telecharge n'a pas pu etre verifiee (empreinte SHA-256 absente ou differente). L'application installee n'a pas ete modifiee."
+					     : L"Update aborted: the downloaded file could not be verified (SHA-256 digest missing or mismatched). The installed application was not changed.",
+					isFr ? L"Mise a jour" : L"Update", MB_OK | MB_ICONWARNING);
+			} else {
+				MessageBox(NULL,
+					isFr ? L"Echec de la mise a jour. Verifiez votre connexion et retentez."
+					     : L"Update failed. Check your connection and try again.",
+					isFr ? L"Mise a jour" : L"Update", MB_OK | MB_ICONWARNING);
+			}
 		}
 	}
 	// Progression du telechargement sur le bouton de la boite a propos (si ouverte).

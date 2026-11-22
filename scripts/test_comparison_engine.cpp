@@ -855,6 +855,95 @@ static void testReleaseInfo() {
     // --- format date : valeurs invalides -> renvoyees telles quelles ----------
     CHECK(formatReleaseDate("pas une date", true) == "pas une date");                    // pas de tirets
     CHECK(formatReleaseDate("1999-13-40T00:00:00Z", false) == "1999-13-40T00:00:00Z");   // hors plage
+
+    // --- empreinte SHA-256 publiee dans le corps du release -------------------
+    // Convention docs/RELEASE_PROCEDURE.md etape 4a : "sha256: <64 hex>".
+    const std::string kDigest = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+    std::string got;
+
+    CHECK_MSG(extractSha256FromReleaseBody("Notes.\n\nsha256: " + kDigest + "\n", got),
+              "J7: empreinte brute extraite du corps");
+    CHECK(got == kDigest);
+
+    // Decorations markdown + casse du mot-cle + separateur '=' : le corps est saisi a la main.
+    CHECK(extractSha256FromReleaseBody("**SHA256:** `" + kDigest + "`", got));
+    CHECK(got == kDigest);
+    CHECK(extractSha256FromReleaseBody("sha256 = " + kDigest, got));
+    CHECK(got == kDigest);
+
+    // Empreinte majuscule -> normalisee en minuscules (comparaison directe ensuite).
+    CHECK(extractSha256FromReleaseBody("sha256: " + std::string("E3B0C44298FC1C149AFBF4C8996FB92427AE41E4649B934CA495991B7852B855"), got));
+    CHECK(got == kDigest);
+
+    // Negatifs : pas d'empreinte, mot-cle sans separateur, et un hex qui ne fait
+    // pas exactement 64 caracteres (trop court ou trop long => ce n'est pas une
+    // empreinte SHA-256, on refuse plutot que de comparer une troncature).
+    CHECK(!extractSha256FromReleaseBody("Notes sans empreinte", got));
+    CHECK(got.empty());
+    CHECK(!extractSha256FromReleaseBody("sha256 " + kDigest, got));            // pas de ':' ni '='
+    CHECK(!extractSha256FromReleaseBody("sha256: " + kDigest.substr(0, 63), got));   // 63 hex
+    CHECK(!extractSha256FromReleaseBody("sha256: " + kDigest + "ab", got));    // 66 hex -> pas une empreinte
+    CHECK(!extractSha256FromReleaseBody("sha256: zzzz", got));                 // non hexadecimal
+
+    // parseLatestReleaseJson doit remplir sha256 depuis le champ body.
+    const std::string sampleDigest =
+        "{\n"
+        "  \"tag_name\": \"v5.9\",\n"
+        "  \"body\": \"Notes\\n\\nsha256: " + kDigest + "\"\n"
+        "}\n";
+    AppRelease relDigest;
+    CHECK_MSG(parseLatestReleaseJson(sampleDigest, relDigest), "J8: parse avec empreinte");
+    CHECK(relDigest.sha256 == kDigest);
+
+    AppRelease relNoDigest;
+    CHECK_MSG(parseLatestReleaseJson(sample, relNoDigest), "J9: parse sans empreinte");
+    CHECK(relNoDigest.sha256.empty());   // absence explicite -> le self-update refusera l'echange
+}
+
+// ===========================================================================
+// J'. SHA-256 de fichier (CNG) : empreinte connue + refus sur fichier altere.
+//     "abc" -> ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad
+// ===========================================================================
+static void testFileSha256() {
+    section("J': SHA-256 de fichier (computeFileSha256 / fileMatchesSha256)");
+
+    char tmpDir[MAX_PATH] = {};
+    DWORD n = GetTempPathA(MAX_PATH, tmpDir);
+    CHECK_MSG(n > 0 && n < MAX_PATH, "GetTempPathA utilisable");
+    if (n == 0 || n >= MAX_PATH) return;
+    const std::string pathA = std::string(tmpDir) + "mda_sha256_probe.bin";
+    std::wstring pathW;
+    for (size_t i = 0; i < pathA.size(); ++i) pathW.push_back(static_cast<wchar_t>(pathA[i]));
+
+    DeleteFileW(pathW.c_str());
+    HANDLE h = CreateFileW(pathW.c_str(), GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    CHECK_MSG(h != INVALID_HANDLE_VALUE, "fichier sonde creable");
+    if (h == INVALID_HANDLE_VALUE) return;
+    const char payload[3] = { 'a', 'b', 'c' };
+    DWORD written = 0;
+    BOOL wrote = WriteFile(h, payload, sizeof(payload), &written, NULL);
+    CloseHandle(h);
+    CHECK_MSG(wrote && written == sizeof(payload), "fichier sonde ecritable");
+
+    std::string hex;
+    CHECK_MSG(computeFileSha256(pathW, hex), "computeFileSha256 reussit");
+    CHECK_MSG(hex == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+              "empreinte SHA-256 de \"abc\" correcte");
+
+    // Comparaison : casse ignoree, fichier altere refuse, empreinte invalide refusee.
+    CHECK(fileMatchesSha256(pathW, hex));
+    CHECK(fileMatchesSha256(pathW, "BA7816BF8F01CFEA414140DE5DAE2223B00361A396177A9CB410FF61F20015AD"));
+    CHECK(!fileMatchesSha256(pathW, "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"));
+    CHECK(!fileMatchesSha256(pathW, ""));
+    CHECK(!fileMatchesSha256(pathW, hex.substr(0, 63)));
+
+    // Fichier absent -> false sans exception (le worker doit refuser le swap).
+    std::wstring missingW = pathW + L".absent";
+    std::string hexMissing;
+    CHECK(!computeFileSha256(missingW, hexMissing));
+    CHECK(hexMissing.empty());
+
+    DeleteFileW(pathW.c_str());
 }
 
 // ===========================================================================
@@ -878,6 +967,7 @@ int main() {
     testEngineCoolingPerCar();
     testBrakePerCar();
     testReleaseInfo();
+    testFileSha256();
 
     std::printf("\n-----------------------------------------------\n");
     if (g_failures == 0) {

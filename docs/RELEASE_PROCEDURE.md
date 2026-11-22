@@ -161,8 +161,19 @@ The app only reads **public** releases, so this is what makes an update visible.
 ```powershell
 $headers = @{ Authorization="Bearer $tok"; Accept='application/vnd.github+json' }   # $tok from Prerequisites; never print it
 
+# 4a-pre. SHA-256 of the exe that is about to be uploaded. The app REFUSES a self-update
+#     whose downloaded .exe does not match the digest published in the release body, so a
+#     release published WITHOUT a `sha256:` line is un-installable by existing installs.
+#     Hash the exact file passed to 4b below (Win32\Release\Project1.exe), not the dist copy.
+$sha256 = (Get-FileHash -Algorithm SHA256 'Win32\Release\Project1.exe').Hash.ToLower()
+Write-Host "sha256 = $sha256"
+
 # 4a. Create the release (raw JSON string — do NOT pipe an already-JSON string through ConvertTo-Json, that double-encodes and yields a 422)
-$bodyRaw = '{"tag_name":"v5.6.3","name":"V5.6.3 - Motec Data Analyser","body":"<release notes>","draft":false,"prerelease":false}'
+#     The body MUST end with a `sha256: <64 hex>` line (lowercase hex, plain separator).
+#     ReleaseInfo.cpp::extractSha256FromReleaseBody() reads it back; it tolerates markdown
+#     decoration (**sha256:**, backticks), `=` as separator and any case, but requires
+#     EXACTLY 64 hex characters.
+$bodyRaw = '{"tag_name":"v5.6.3","name":"V5.6.3 - Motec Data Analyser","body":"<release notes>\n\nsha256: '"$sha256"'","draft":false,"prerelease":false}'
 $rel = Invoke-RestMethod -Uri 'https://api.github.com/repos/jducable00-gif/MotecDataAnalyser-Releases/releases' `
         -Headers $headers -ContentType 'application/json; charset=utf-8' `
         -Body ([System.Text.Encoding]::UTF8.GetBytes($bodyRaw)) -Method Post
@@ -216,6 +227,13 @@ if ($exeAsset.name -ne $expected) { Write-Host "FAIL: asset name [$($exeAsset.na
 
 # download URL reachable (302 -> CDN 200, content-length == local exe size):
 & curl.exe -sSIL $exeAsset.browser_download_url | Select-String '^HTTP|^content-length'
+
+# integrity digest published AND matching the uploaded asset (the app refuses an
+# update whose digest is missing or mismatched — see step 4a-pre):
+if ($j.body -notmatch '(?is)sha256:\s*`?\*?([0-9a-f]{64})') { Write-Host 'FAIL: latest release body has no sha256 digest — self-update will be refused'; exit 1 }
+$published = $Matches[1]
+if ($published -ne $sha256) { Write-Host "FAIL: published digest [$published] != local [$sha256]"; exit 1 }
+Write-Host "OK: sha256 $sha256 published on the release"
 ```
 
 All green → done. Installed apps pick it up on next launch: About box shows the new release + "Update available"; clicking download replaces **MotecDataAnalyser.exe** in place AND overwrites `MotecDataAnalyser.mapping.json` with the version-matched copy from raw.githubusercontent.com at refs/tags/{tag} (V5.6.9+). Only both INI files are left untouched — they're user-specific.
@@ -226,5 +244,6 @@ All green → done. Installed apps pick it up on next launch: About box shows th
 - **Never** commit source to `release`/dist `main`. Keep releases clean: the only asset that matters for updates is the exe (the app picks the first `.exe` asset); since V5.6.9 the app also downloads a version-matched `MotecDataAnalyser.mapping.json` from raw.githubusercontent.com at refs/tags/{tag}, so the dist tree must always contain BOTH files with clean ASCII names; only INI files are left untouched.
 - **Never** create distribution Releases on the private repo — unauthenticated clients get 404s there. Private tags/commits are for provenance only.
 - `kAppVersion` must be strictly greater than what is installed, or apps will report "up to date". Bump it in step 1 **before** building (step 2) so the binary reports its own version correctly.
+- **A release without a `sha256:` line in its body cannot be installed by self-update.** The app hashes the downloaded `MotecDataAnalyser.new.exe` (CNG SHA-256) and refuses the swap — logging and showing a distinct "integrity could not be verified" error — when the digest is absent or mismatched. Always publish the digest of the exact bytes uploaded (step 4a-pre) and re-check it in step 5. Releases published *before* this rule have no digest, so their self-update now fails closed: backfill one with `PATCH /repos/.../releases/{id}` on the body, or accept that those installs can only be updated manually.
 - Force-pushes of `release` and dist `main` are expected: each release commit is a fresh synthetic tip parented on `advanced`, not a descendant of the previous one.
 - If an asset/release was published wrong, fix it by deleting via API (`DELETE /repos/.../releases/{id}`, assets first) or re-uploading with `-X PUT` to the same asset URL — do not leave stale releases marked *Latest*.

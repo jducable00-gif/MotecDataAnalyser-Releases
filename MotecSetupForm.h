@@ -208,6 +208,7 @@ public:
 		std::atomic<int>       state{0};       // 0 idle / 1 downloading / 2 restarting / 3 failed
 		std::atomic<long long> received{0};
 		std::atomic<long long> total{-1};
+		std::atomic<int>       failIntegrity{0};  // 1 si state==3 vient d'un refus d'integrite (pas d'empreinte / mismatch)
 	};
 	std::shared_ptr<SelfUpdateState> m_updateProgress = std::make_shared<SelfUpdateState>();
 

@@ -76,6 +76,36 @@ extern "C" {
 // Niveaux de requete (winhttp.h) : WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER.
 #define RELEASEINFO_QRY_STATUS  (19u | 0x20000000u)
 
+// --- CNG (bcrypt) : SHA-256 des assets telecharges (auto-update) ---------------
+// Meme discipline que WinHTTP ci-dessus : <bcrypt.h> n'est PAS inclus (il tire des
+// macros SDK qui entrent en conflit avec le PCH VCL). Seules les 6 fonctions
+// utilisees sont declarees a la main ; signatures __stdcall stables du SDK, liees
+// via bcrypt.lib. Les handles sont des `void*` locaux et non les typedef du SDK :
+// le SDK les declare comme types distincts (DECLARE_HANDLE), un typedef homonyme
+// serait donc une redefinition illégale si bcrypt.h etait tire ailleurs. La
+// liaison ne depend que des noms de symboles, pas des types.
+typedef void* RelInfo_BCRYPT_ALG_HANDLE;
+typedef void* RelInfo_BCRYPT_HASH_HANDLE;
+
+#pragma comment(lib, "bcrypt")   // link bcrypt.lib (pas besoin du header)
+
+#define RELEASEINFO_BCRYPT_SHA256  L"SHA256"   // BCRYPT_SHA256_ALGORITHM
+#define RELEASEINFO_SHA256_LEN     32u         // BCRYPT_SHA256_LENGTH (evite BCryptGetProperty)
+
+extern "C" {
+    LONG WINAPI BCryptOpenAlgorithmProvider(RelInfo_BCRYPT_ALG_HANDLE* phAlgorithm, LPCWSTR pszAlgId,
+                                            LPCWSTR pszImplementation, ULONG dwFlags);
+    LONG WINAPI BCryptCloseAlgorithmProvider(RelInfo_BCRYPT_ALG_HANDLE hAlgorithm, ULONG dwFlags);
+    LONG WINAPI BCryptCreateHash(RelInfo_BCRYPT_ALG_HANDLE hAlgorithm, RelInfo_BCRYPT_HASH_HANDLE* phHash,
+                                 PUCHAR pbHashObject, ULONG cbHashObject,
+                                 PUCHAR pbSecret, ULONG cbSecret, ULONG dwFlags);
+    LONG WINAPI BCryptHashData(RelInfo_BCRYPT_HASH_HANDLE hHash, PUCHAR pbImageData,
+                               ULONG cbImageData, ULONG dwFlags);
+    LONG WINAPI BCryptFinishHash(RelInfo_BCRYPT_HASH_HANDLE hHash, PUCHAR pbOutputBuffer,
+                                 ULONG cbOutputBuffer, ULONG dwFlags);
+    LONG WINAPI BCryptDestroyHash(RelInfo_BCRYPT_HASH_HANDLE hHash);
+}
+
 // Version affichée dans la barre de statut. Bumpée par scripts/release.ps1 lors
 // de chaque release (le script met aussi à jour ce fichier et le commit).
 static const char* kAppVersion = "V5.7.1-pre";
@@ -94,6 +124,9 @@ struct AppRelease {
     std::string body;         // notes de version markdown, UTF-8
     std::string assetUrl;     // browser_download_url du binaire .exe ("" si absent)
     std::string mappingUrl;   // raw.githubusercontent.com URL de MotecDataAnalyser.mapping.json ("" si dérivable impossible)
+    std::string sha256;       // empreinte SHA-256 hex minuscule de l'asset .exe, lue dans le
+                              // corps du release ("" si le release n'en publie pas) — voir
+                              // extractSha256FromReleaseBody(). Vide => self-update refusé.
 
     bool empty() const { return tagName.empty(); }
 };
@@ -115,6 +148,27 @@ bool isUpdateAvailable(const AppRelease& release);
 // Testé par la section J du harness test_comparison_engine.cpp.
 // ===============================
 bool parseLatestReleaseJson(const std::string& json, AppRelease& out);
+
+// ===============================
+// Empreinte SHA-256 d'un asset de release (auto-update).
+//
+// Convention de publication : le corps du release GitHub contient une ligne
+//   sha256: <64 hexadécimaux minuscules>
+// (voir docs/RELEASE_PROCEDURE.md, étape 4a). parseLatestReleaseJson() appelle
+// extractSha256FromReleaseBody() sur le champ "body" et remplit out.sha256.
+// La recherche est insensible à la casse et accepte `sha256:`, `**sha256:**`,
+// `` `sha256:` `` et un separateur `=` — le corps est du markdown saisi à la main.
+// Retourne false si aucune empreinte de 64 hex n'est présente.
+// ===============================
+bool extractSha256FromReleaseBody(const std::string& body, std::string& outHexLower);
+
+// SHA-256 (CNG bcrypt) d'un fichier, en hexadécimal minuscule ; false si le
+// fichier est illisible ou si bcrypt échoue. Ne leve jamais d'exception.
+bool computeFileSha256(const std::wstring& path, std::string& outHexLower);
+
+// true si `path` a exactement l'empreinte `expectedHexLower` (comparaison
+// insensible à la casse, longueurs différentes => false sans hash complet).
+bool fileMatchesSha256(const std::wstring& path, const std::string& expectedHexLower);
 
 // Formatte "2026-10-24T18:30:00Z" en date lisible localisée :
 //   FR -> "24 oct. 2026", EN -> "Oct 24, 2026". Date invalide -> texte d'origine.

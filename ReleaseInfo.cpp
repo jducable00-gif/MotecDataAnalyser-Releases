@@ -12,6 +12,7 @@
 #include "RuleConfig.h"    // JsonParser / JsonValue
 
 #include <cctype>          // isdigit (versionSegments)
+#include <cstring>         // strlen (extractSha256FromReleaseBody)
 #include <vector>
 
 namespace {
@@ -239,6 +240,9 @@ bool parseLatestReleaseJson(const std::string& json, AppRelease& out) {
     // Normalise les fins de ligne en CRLF : l'API GitHub renvoie des \n seuls et VCL
     // (TStrings/TMemo) ne coupe la ligne que sur CR+LF — sans cela, notes en une seule ligne.
     if (const JsonValue* v = root.find("body"))         if (v->type == JsonValue::String)  out.body = normalizeLineEndings(v->str);
+    // Empreinte de l'asset .exe publiee dans le corps du release (auto-update).
+    // Absente -> out.sha256 vide -> startSelfUpdate refusera l'echange.
+    extractSha256FromReleaseBody(out.body, out.sha256);
 
     // assets[] : premier asset dont le nom se termine par ".exe" -> browser_download_url.
     if (const JsonValue* arr = root.find("assets"); arr && arr->type == JsonValue::Array) {
@@ -276,6 +280,131 @@ bool parseLatestReleaseJson(const std::string& json, AppRelease& out) {
     }
 
     return true;
+}
+
+// ===============================
+// SHA-256 des assets (auto-update).
+//
+// Le corps du release GitHub est du markdown saisi a la main ; on y cherche la
+// convention documentee dans docs/RELEASE_PROCEDURE.md :
+//     sha256: <64 hexadecimaux>
+// La recherche tolere les decorations markdown (`**sha256:**`, backticks), le
+// separateur '=' et la casse. Elle s'arrete a la premiere empreinte complete de
+// 64 hex — une suite plus longue est rejetee (ce n'est pas une empreinte SHA-256).
+// ===============================
+static bool isHexDigit(char c) {
+    return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+}
+
+static char toLowerAscii(char c) {
+    return (c >= 'A' && c <= 'Z') ? static_cast<char>(c - 'A' + 'a') : c;
+}
+
+// Insensible a la casse sur `needle` (minuscules uniquement).
+static size_t findCaseInsensitive(const std::string& hay, const char* needle, size_t from) {
+    const size_t nlen = strlen(needle);
+    if (nlen == 0 || hay.size() < nlen) return std::string::npos;
+    for (size_t i = from; i + nlen <= hay.size(); ++i) {
+        bool hit = true;
+        for (size_t k = 0; k < nlen; ++k) {
+            if (toLowerAscii(hay[i + k]) != needle[k]) { hit = false; break; }
+        }
+        if (hit) return i;
+    }
+    return std::string::npos;
+}
+
+bool extractSha256FromReleaseBody(const std::string& body, std::string& outHexLower) {
+    outHexLower.clear();
+    static const char kKey[] = "sha256";
+    size_t from = 0;
+    for (;;) {
+        const size_t at = findCaseInsensitive(body, kKey, from);
+        if (at == std::string::npos) return false;
+        from = at + sizeof(kKey) - 1;
+
+        size_t p = from;
+        while (p < body.size() && (body[p] == '*' || body[p] == '`' || body[p] == ' ' || body[p] == '\t')) ++p;
+        if (p >= body.size() || (body[p] != ':' && body[p] != '=')) continue;
+        ++p;
+        while (p < body.size() && (body[p] == '*' || body[p] == '`' || body[p] == ' ' ||
+                                   body[p] == '\t' || body[p] == '\r' || body[p] == '\n')) ++p;
+
+        const size_t start = p;
+        while (p < body.size() && isHexDigit(body[p])) ++p;
+        const size_t run = p - start;
+        if (run != RELEASEINFO_SHA256_LEN * 2) continue;   // 64 hex exactement, pas davantage
+
+        outHexLower.reserve(run);
+        for (size_t i = start; i < start + run; ++i) outHexLower.push_back(toLowerAscii(body[i]));
+        return true;
+    }
+}
+
+bool computeFileSha256(const std::wstring& path, std::string& outHexLower) {
+    outHexLower.clear();
+
+    HANDLE hFile = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, NULL,
+                               OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (hFile == INVALID_HANDLE_VALUE) {
+        ReleaseInfoLog(("computeFileSha256: CreateFileW failed gle=" + std::to_string(GetLastError())
+                        + " path=" + toUtf8(path)).c_str());
+        return false;
+    }
+
+    bool ok = false;
+    RelInfo_BCRYPT_ALG_HANDLE hAlg = NULL;
+    RelInfo_BCRYPT_HASH_HANDLE hHash = NULL;
+    LONG st = BCryptOpenAlgorithmProvider(&hAlg, RELEASEINFO_BCRYPT_SHA256, NULL, 0);
+    if (st == 0) st = BCryptCreateHash(hAlg, &hHash, NULL, 0, NULL, 0, 0);
+    if (st == 0) {
+        std::vector<BYTE> buffer(128 * 1024);
+        ok = true;
+        for (;;) {
+            DWORD got = 0;
+            if (!ReadFile(hFile, &buffer[0], static_cast<DWORD>(buffer.size()), &got, NULL)) {
+                ReleaseInfoLog(("computeFileSha256: ReadFile failed gle=" + std::to_string(GetLastError())).c_str());
+                ok = false; break;
+            }
+            if (got > 0) {
+                st = BCryptHashData(hHash, &buffer[0], got, 0);
+                if (st != 0) { ReleaseInfoLog(("computeFileSha256: BCryptHashData st=" + std::to_string(st)).c_str()); ok = false; break; }
+            }
+            if (got == 0) break;   // fin de fichier
+        }
+        if (ok) {
+            BYTE digest[RELEASEINFO_SHA256_LEN] = {};
+            st = BCryptFinishHash(hHash, digest, RELEASEINFO_SHA256_LEN, 0);
+            if (st != 0) { ReleaseInfoLog(("computeFileSha256: BCryptFinishHash st=" + std::to_string(st)).c_str()); ok = false; }
+            else {
+                static const char kHex[] = "0123456789abcdef";
+                for (size_t i = 0; i < RELEASEINFO_SHA256_LEN; ++i) {
+                    outHexLower.push_back(kHex[digest[i] >> 4]);
+                    outHexLower.push_back(kHex[digest[i] & 0x0F]);
+                }
+            }
+        }
+    } else {
+        ReleaseInfoLog(("computeFileSha256: bcrypt init st=" + std::to_string(st)).c_str());
+    }
+
+    if (hHash) BCryptDestroyHash(hHash);
+    if (hAlg)  BCryptCloseAlgorithmProvider(hAlg, 0);
+    CloseHandle(hFile);
+    if (!ok) outHexLower.clear();
+    return ok;
+}
+
+bool fileMatchesSha256(const std::wstring& path, const std::string& expectedHexLower) {
+    std::string expected;
+    expected.reserve(expectedHexLower.size());
+    for (size_t i = 0; i < expectedHexLower.size(); ++i) expected.push_back(toLowerAscii(expectedHexLower[i]));
+    if (expected.size() != RELEASEINFO_SHA256_LEN * 2) return false;
+    for (size_t i = 0; i < expected.size(); ++i) if (!isHexDigit(expected[i])) return false;
+
+    std::string actual;
+    if (!computeFileSha256(path, actual)) return false;
+    return actual == expected;
 }
 
 // ===============================
