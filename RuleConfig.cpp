@@ -448,6 +448,8 @@ void mergeJsonChannelMapping(std::vector<ChannelMapping>& mappings,
             mapping.profile = ChannelProfile::AMS2;
         } else if (profile == "PMR") {
             mapping.profile = ChannelProfile::Pmr;
+        } else if (profile == "R3E") {
+            mapping.profile = ChannelProfile::R3e;
         } else {
             return;
         }
