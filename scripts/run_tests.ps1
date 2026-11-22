@@ -69,7 +69,11 @@ $HARNESS = @(
         Args=@("-I..","-o","test_comparison_engine.exe", "..\analyze_motec_setup.cpp", "..\MotecToCSV.cpp",
               "..\RuleConfig.cpp", "..\LapReportGenerator.cpp", "..\VehicleDb.cpp", "..\ReleaseInfo.cpp",
               "..\VehicleDbData_A_F.cpp","..\VehicleDbData_F_M.cpp","..\VehicleDbData_M_S.cpp","..\VehicleDbData_S_V.cpp",
-              "test_comparison_engine.cpp", "rtl.lib","vcl.lib","cp32mt.lib","winhttp.lib") }
+              "test_comparison_engine.cpp", "rtl.lib","vcl.lib","cp32mt.lib","winhttp.lib") },
+    # Stage 2a corner segmentation. Header-only (CornerAnalysis.h / CornerSegmenter.h come in via
+    # MotecSetupAnalyzer.h), so nothing but the test TU is compiled; this harness owns g_thresholds.
+    @{ Name="corner_analysis";   Exe="test_corner_analysis.exe";
+        Args=@("-I..","-o","test_corner_analysis.exe", "test_corner_analysis.cpp", "rtl.lib") }
 )
 
 # --- helpers ------------------------------------------------------------------

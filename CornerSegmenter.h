@@ -320,10 +320,10 @@ private:
             c.damperRR.addSample(s.travelRR, s.tSec);
 
             if (std::isfinite(s.x) && std::isfinite(s.y) && std::isfinite(s.z)) {
-                if (haveArc)
-                    c.arcLengthM = std::isfinite(c.arcLengthM)
-                        ? c.arcLengthM + std::sqrt(sq(s.x - px) + sq(s.y - py) + sq(s.z - pz))
-                        : 0.0;
+                if (haveArc) {
+                    const double seg = std::sqrt(sq(s.x - px) + sq(s.y - py) + sq(s.z - pz));
+                    c.arcLengthM = std::isfinite(c.arcLengthM) ? c.arcLengthM + seg : seg;
+                }
                 px = s.x; py = s.y; pz = s.z;
                 haveArc = true;
             }
