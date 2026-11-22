@@ -273,7 +273,8 @@ public:
 
         double oversteerPctExit = 0.0;
         provider.getValue(AnalysisAlias::OversteerIndicatorsExitPct, oversteerPctExit);
-        double latG             = 0.0;  // LatGAvg is required — checkChannelRequirements() already verified it
+        double latG = 0.0;
+        provider.getValue(AnalysisAlias::LatGAvg, latG);
 
         // Detection: significant fraction of exit-phase samples show oversteer indicators
         if (oversteerPctExit < 25.0 || std::abs(latG) < 0.15) return {};  // no symptom
