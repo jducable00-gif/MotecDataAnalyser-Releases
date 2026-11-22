@@ -297,9 +297,10 @@ struct Thresholds {
     double pressureHigh(ChannelProfile) const {
         return pressureHighPsi;
     }
-    double lsdHigh(ChannelProfile profile) const {
-        return (profile == ChannelProfile::AMS2) ? lsdHighAms2 : lsdLowEvo;
-    }
+    // lsdHigh() used to live here. It had no call sites and its non-AMS2 branch
+    // returned lsdLowEvo, so it could only ever mislead. The lsdHigh* fields stay
+    // because their [LSD] INI keys are already in users' files; wire a rule to
+    // them before adding another accessor.
     double lsdLow(ChannelProfile profile) const {
         return (profile == ChannelProfile::AMS2) ? lsdLowAms2 : lsdLowEvo;
     }
