@@ -4530,7 +4530,7 @@ void __fastcall TFormMotecSetup::promptForAvailableUpdate()
 void __fastcall TFormMotecSetup::startSelfUpdate(TButton* progressBtn)
 {
 	{
-		int st0 = m_updateState.load();
+		int st0 = m_updateProgress->state.load();
 		if (st0 != 0) { ReleaseInfoLog(("startSelfUpdate: early return, state already=" + std::to_string(st0)).c_str()); return; }   // deja en cours
 	}
 
@@ -4546,21 +4546,25 @@ void __fastcall TFormMotecSetup::startSelfUpdate(TButton* progressBtn)
 	const std::string mappingUrlUtf8 = m_latestRelease.mappingUrl;   // URL raw.githubusercontent.com pour MotecDataAnalyser.mapping.json ("" si indisponible).
 	if (urlUtf8.empty()) { MessageBoxW(NULL, L"No update asset URL available.", L"Update", MB_ICONWARNING); return; }
 
-	m_downloadReceived.store(0);
-	m_downloadTotal.store(-1);
-	m_updateState.store(1);                  // 1 = telechargement en cours ; le timer ReleasePollTimer lit ces atomiques.
+	m_updateProgress->received.store(0);
+	m_updateProgress->total.store(-1);
+	m_updateProgress->state.store(1);          // 1 = telechargement en cours ; le timer ReleasePollTimer lit ces atomiques.
 	if (progressBtn) progressBtn->Enabled = false;   // bouton du dialog A propos : desactive pendant l update, re-active par le timer a la fin.
 
-	std::thread([urlUtf8, mappingUrlUtf8, exeDirW, newExeW, oldExeW, curExeW, this]() {
+	// Le worker partage le bloc de progression par valeur et ne capture PAS `this` :
+	// fermer la fenetre en plein telechargement ne peut plus le faire ecrire dans des
+	// membres liberes.
+	std::shared_ptr<SelfUpdateState> progress = m_updateProgress;
+	std::thread([urlUtf8, mappingUrlUtf8, exeDirW, newExeW, oldExeW, curExeW, progress]() {
 		ReleaseInfoLog("startSelfUpdate worker: download begin");   // trace : le thread a bien demarre
-		bool ok = downloadReleaseAsset(urlUtf8, newExeW, [this](long long rec, long long tot) {   // thread HTTP : ne touche pas au VCL.
-			m_downloadReceived.store(rec);
-			if (tot > 0) m_downloadTotal.store(tot);
+		bool ok = downloadReleaseAsset(urlUtf8, newExeW, [progress](long long rec, long long tot) {   // thread HTTP : ne touche pas au VCL.
+			progress->received.store(rec);
+			if (tot > 0) progress->total.store(tot);
 		});
 
 		if (!ok) {
 			ReleaseInfoLog("startSelfUpdate worker: download FAILED -> state=3 (timer affichera l'erreur)");   // echec : on nettoie et le timer affichera l erreur.
-			DeleteFileW(newExeW.c_str()); m_updateState.store(3); return; }
+			DeleteFileW(newExeW.c_str()); progress->state.store(3); return; }
 
 		ReleaseInfoLog("startSelfUpdate worker: download OK -> swap phase (MoveFileEx + CreateProcess /updated)");
 
@@ -4584,7 +4588,7 @@ void __fastcall TFormMotecSetup::startSelfUpdate(TButton* progressBtn)
 		}
 
 		bool created = false;
-		if (!renamed) { DeleteFileW(newExeW.c_str()); m_updateState.store(3); return; }   // echec total du swap.
+		if (!renamed) { DeleteFileW(newExeW.c_str()); progress->state.store(3); return; }   // echec total du swap.
 
 		{   // relance de la nouvelle exe avec /updated ; le WinMain nettoiera alors MotecDataAnalyser.old.exe au demarrage.
 			std::wstring origNameW;                       // nom d origine de l exe courante : conserve les raccourcis utilisateur apres update.
@@ -4606,7 +4610,7 @@ void __fastcall TFormMotecSetup::startSelfUpdate(TButton* progressBtn)
 			if (okProc) { CloseHandle(pi.hThread); CloseHandle(pi.hProcess); created = true; }
 		}   // fin bloc relance.
 
-		m_updateState.store(created ? 2 : 3);   // 2 = relance en cours ; le timer terminera l ancienne instance.
+		progress->state.store(created ? 2 : 3);   // 2 = relance en cours ; le timer terminera l ancienne instance.
 	}).detach();
 
 	if (progressBtn) progressBtn->Caption = "Mise a jour...";
@@ -4718,7 +4722,7 @@ void __fastcall TFormMotecSetup::ReleasePollTimerTimer(TObject *Sender)
 
 	promptForAvailableUpdate();   // popup si la version reseau est plus recente que l exe courante
 	}
-	int state = m_updateState.load();
+	int state = m_updateProgress->state.load();
 	if (state == 2) {                          // self-update termine, relance demarree
 		ReleaseInfoLog("self-update complete: calling Application->Terminate() on old instance");   // trace : l ancienne instance doit mourir ici.
 		Application->Terminate();              // main thread : arret propre de la VCL
@@ -4726,7 +4730,7 @@ void __fastcall TFormMotecSetup::ReleasePollTimerTimer(TObject *Sender)
 	}
 	if (state == 3) {                           // echec update : signaler puis re-activer
 		const std::string tag = m_latestRelease.tagName;   // copie locale avant le reset.
-		m_updateState.store(0); state = 0;                  // RESET AVANT la boite modale : TTimer re-entre dans sa pompe de messages, sans ce reset les popups se multipliaient (~6).
+		m_updateProgress->state.store(0); state = 0;         // RESET AVANT la boite modale : TTimer re-entre dans sa pompe de messages, sans ce reset les popups se multipliaient (~6).
 		if (!tag.empty() && m_lastFailedTag != tag) {       // anti-spam : une seule alerte d echec par release.
 			m_lastFailedTag = tag;
 			const bool isFr = ReadReportLanguageSetting() == ReportLanguage::French;
@@ -4739,8 +4743,8 @@ void __fastcall TFormMotecSetup::ReleasePollTimerTimer(TObject *Sender)
 	// Progression du telechargement sur le bouton de la boite a propos (si ouverte).
 	if (m_aboutUpdateBtn != NULL && state == 1) {
 		const bool isFr = ReadReportLanguageSetting() == ReportLanguage::French;
-		const long long rec = m_downloadReceived.load();
-		const long long tot = m_downloadTotal.load();
+		const long long rec = m_updateProgress->received.load();
+		const long long tot = m_updateProgress->total.load();
 		String cap;
 		if (tot > 0) {
 			double pct = static_cast<double>(rec) / static_cast<double>(tot) * 100.0;
@@ -4762,14 +4766,14 @@ void __fastcall TFormMotecSetup::ReleasePollTimerTimer(TObject *Sender)
 void __fastcall TFormMotecSetup::UpdateButtonClick(TObject *Sender)
 {
 	// Garde : un update est deja en cours (1), relance attendue (2) ou echec a traiter (3).
-	if (m_updateState.load() != 0) return;
+	if (m_updateProgress->state.load() != 0) return;
 	TButton* btn = dynamic_cast<TButton*>(Sender);   // bouton du dialog A propos ; le timer gera la progression
 	startSelfUpdate(btn);                            // telechargement + echange exe + relance /updated
 }
 
 void __fastcall TFormMotecSetup::AboutDialogClosing(TObject *Sender, System::Uitypes::TCloseAction &Action)
 {
-	const int state = m_updateState.load();
+	const int state = m_updateProgress->state.load();
 	// Bloque la fermeture pendant le telechargement (1) ou l attente de relance (2).
 	if (state == 1 || state == 2) Action = System::Uitypes::TCloseAction::caNone;   // block close while updating/restarting
 }

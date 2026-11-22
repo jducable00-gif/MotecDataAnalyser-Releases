@@ -33,6 +33,7 @@
 #include "TabletPublisher.h"  // Phase B/D3: embedded tablet report server (state + publishing)
 #include "ReleaseInfo.h"  // kAppVersion + GitHub release notes fetch (WinHTTP)
 #include <atomic>
+#include <memory>
 #include <mutex>
 #include <thread>
 #include <map>
@@ -192,10 +193,23 @@ public:
     TMemo*  m_aboutMemo = nullptr;
 	TButton* m_aboutUpdateBtn = nullptr;
 
-	// Self-update state ??? worker thread <-> UI via atomics only.
-	std::atomic<int> m_updateState{0};   // 0 idle / 1 downloading / 2 restarting / 3 failed
-	std::atomic<long long> m_downloadReceived{0};
-	std::atomic<long long> m_downloadTotal{-1};
+	// Self-update state — worker thread <-> UI via atomics only.
+	//
+	// The progress lives in a heap block shared between the form and the detached
+	// worker (both hold a std::shared_ptr). The worker never dereferences `this`, so
+	// closing the window mid-download can no longer hand it freed members: the block
+	// simply outlives the form until the worker finishes and drops its reference.
+	// The form holds a strong reference (not weak) so ReleasePollTimer can still read
+	// the terminal states 2/3 after the worker has already returned.
+	// NB: le nom evite "UpdateProgress" — c'est deja le nom du membre d'affichage
+	// de progression d'analyse UpdateProgress(int, msg) ; un type imbrique du meme
+	// nom le masquerait dans la portee de la classe.
+	struct SelfUpdateState {
+		std::atomic<int>       state{0};       // 0 idle / 1 downloading / 2 restarting / 3 failed
+		std::atomic<long long> received{0};
+		std::atomic<long long> total{-1};
+	};
+	std::shared_ptr<SelfUpdateState> m_updateProgress = std::make_shared<SelfUpdateState>();
 
     void __fastcall loadReleaseInfoCache();   // [ReleaseInfo] INI section -> m_latestRelease
     void __fastcall applyReleaseFeedChange(bool preReleaseNow);   // [ReleaseInfo] re-fetch apres changement de feed dans les parametres
