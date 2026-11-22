@@ -745,11 +745,11 @@ public:
                 result.severity = AnalysisSeverity::Warning;
                 result.category = "Brake";   // maps to ReportSection::Brake via mapAnalysisResultToReportSection
                 result.expectedValue = tr(pos + " disc at ", pos + " frein à ") + fmtC(temp)
-					+ tr(" deg C is below the fade-low threshold of ", " deg C est sous le seuil d'éfficacité ")
+					+ tr(" deg C is below the fade-low threshold of ", " deg C est sous le seuil d'efficacité ")
                     + fmtC(wbt.fadeLowC) + tr(" deg C", " deg C");
                 result.title = pos + tr(" brake temperature low (cold)", " température frein basse (froid)");
 				result.description = pos + tr(" disc is below the vehicle's operating window; pads are not at full efficiency.", " disque sous la plage de fonctionnement du véhicule ; les plaquettes de freins ne sont pas à pleine efficacité.");
-				result.recommendation = tr("check for brake cooling ducts.", "vérifier que les entrées de refroidissement.");
+				result.recommendation = tr("check for brake cooling ducts.", "vérifier les entrées d'air de refroidissement.");
 				results.push_back(result);
             }
         }
