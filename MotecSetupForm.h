@@ -330,8 +330,12 @@ void __fastcall pushLiveStatusToTablet(const std::string& vehicleName,
     double    liveMeasuredHz       = 0.0; // EMA-smoothed capture rate in frames/sec (alpha=0.1)
     int32_t   liveEvoFpsAvg        = 0;   // last-seen AC EVO player_fps_avg for status display / comparison
     int       liveAdaptiveCounter  = 0;   // accepted-frame counter used to throttle interval updates (~every 64 frames)
-    __int64     liveEvoTornReads      = 0;   // diagnostic: count of frames discarded due to torn reads
+    std::atomic<__int64> liveEvoTornReads{0}; // diagnostic: frames discarded due to torn reads. Written by captureThreadFunc, read by the UI.
 
+    // The counters below (liveMeasuredHz, liveEvoFpsAvg, liveAdaptiveCounter, the packetId
+    // jump tracking and the live session counters) are touched only from the UI thread —
+    // LiveTimerTimer / updateLiveAdaptiveInterval drain the frame queue there. liveEvoTornReads
+    // above is the sole cross-thread counter.
     // --- packetId jump diagnostic (AC EVO): a token advancing by >1 between two ACCEPTED reads means at least one sim write was overwritten before we sampled it (= missed frame on our side). Steady +1 steps prove the reader keeps up and any slowness is in the sim. Messages throttled to 1/s; counters feed the session summary line.
     int       liveEvoLastPhysId    = -1;   // last accepted physics packetId (-1 = none yet this connection)
     int       liveEvoLastGfxId     = -1;   // last accepted graphics packetId

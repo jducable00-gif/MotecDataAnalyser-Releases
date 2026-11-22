@@ -3026,8 +3026,10 @@ void __fastcall TFormMotecSetup::LiveConnectTimerTimer(TObject *Sender)
         if (!bindAddrW.IsEmpty()) {
             int len = WideCharToMultiByte(CP_UTF8, 0, bindAddrW.c_str(), -1, nullptr, 0, nullptr, nullptr);
             if (len > 0) {
+                // len counts the terminating NUL; hand the API a buffer that excludes it
+                // so it cannot write past the string, and let std::string keep its own NUL.
                 bindAddr.resize(len - 1);
-                WideCharToMultiByte(CP_UTF8, 0, bindAddrW.c_str(), -1, &bindAddr[0], len, nullptr, nullptr);
+                WideCharToMultiByte(CP_UTF8, 0, bindAddrW.c_str(), -1, &bindAddr[0], len - 1, nullptr, nullptr);
             }
         }
         int port = ReadPmrPortSetting();
@@ -3165,9 +3167,9 @@ void __fastcall TFormMotecSetup::stopLiveCapture(bool isShuttingDown)
     // shutting down, or switching simulator profile — the connect handler recreates it then.
     if (captureThread != nullptr && !(LiveCaptureCheckBox != NULL && LiveCaptureCheckBox->Checked && !isShuttingDown)) {
         stopCaptureThread = true;
-        // Give the thread a moment to see the flag and exit its loop before joining
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
-
+        // join() is the handshake: the capture loop re-checks stopCaptureThread every
+        // iteration (and sleeps at most a few ms), so a fixed pre-sleep only added latency
+        // and could still join a thread that had not yet observed the flag.
         if (captureThread->joinable())
             captureThread->join();
         delete captureThread;
@@ -3233,9 +3235,9 @@ void __fastcall TFormMotecSetup::stopLiveCapture(bool isShuttingDown)
         else
             Ams2CloseSharedMemory();
 
-        if (!isShuttingDown && !liveLaps.empty())
+        if (!isShuttingDown && !liveLaps.empty() && !liveRaceEndReportDone)
             generateLiveReport();
-        else if (!isShuttingDown)
+        else if (!isShuttingDown && liveLaps.empty())
         {
             MemoSummary->Lines->Add("Live capture stopped. No laps captured.");
 		//StatusBar1->SimpleText = "Live capture stopped";
@@ -3372,7 +3374,7 @@ void TFormMotecSetup::captureThreadFunc()
                     if (frameBuffer.size() > 1000) frameBuffer.erase(frameBuffer.begin());
                 }
             } else if (status == EvoReadStatus::TornRetry) {
-                liveEvoTornReads++;
+                liveEvoTornReads.fetch_add(1, std::memory_order_relaxed);
             }
 
             // AC EVO writes the physics page at ~333 Hz (~every 3 ms). Polling every ~1-2 ms
