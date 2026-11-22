@@ -835,6 +835,21 @@ void saveDefaultThresholds()
 		ini->WriteFloat("Confidence", "High", g_thresholds.confidenceHigh);
 		ini->WriteInteger("Confidence", "MinLapsForReproducibility", g_thresholds.minLapsForReproducibility);
 
+		// Diagnostic engine: detection gates, severity thresholds and
+		// confounder gates used by DiagnosticEngine.h.
+		ini->WriteFloat("Diagnostic", "UndersteerDetectMinPct", g_thresholds.understeerDetectMinPct);
+		ini->WriteFloat("Diagnostic", "UndersteerCriticalPct", g_thresholds.understeerCriticalPct);
+		ini->WriteFloat("Diagnostic", "UndersteerProximitySpanPct", g_thresholds.understeerProximitySpanPct);
+		ini->WriteFloat("Diagnostic", "OversteerDetectMinPct", g_thresholds.oversteerDetectMinPct);
+		ini->WriteFloat("Diagnostic", "OversteerCriticalPct", g_thresholds.oversteerCriticalPct);
+		ini->WriteFloat("Diagnostic", "OversteerProximitySpanPct", g_thresholds.oversteerProximitySpanPct);
+		ini->WriteFloat("Diagnostic", "BrakeTorqueMinForInstability", g_thresholds.brakeTorqueMinForInstability);
+		ini->WriteFloat("Diagnostic", "BrakeLockupMinPct", g_thresholds.brakeLockupMinPct);
+		ini->WriteFloat("Diagnostic", "BumpstopEngagementMinPct", g_thresholds.bumpstopEngagementMinPct);
+		ini->WriteFloat("Diagnostic", "TcsConfounderMinPct", g_thresholds.tcsConfounderMinPct);
+		ini->WriteFloat("Diagnostic", "AbsConfounderMinPct", g_thresholds.absConfounderMinPct);
+		ini->WriteFloat("Diagnostic", "AbsConfounderBrakeMinPct", g_thresholds.absConfounderBrakeMinPct);
+
 		// Symptom cause weights (Phase F)
 		saveSymptomWeights(ini);
 	} __finally {
@@ -1040,6 +1055,20 @@ void loadThresholdsPart2(TIniFile* ini)
 	g_thresholds.confidenceMedium = ini->ReadFloat("Confidence", "Medium", g_thresholds.confidenceMedium);
 	g_thresholds.confidenceHigh = ini->ReadFloat("Confidence", "High", g_thresholds.confidenceHigh);
 	g_thresholds.minLapsForReproducibility = ini->ReadInteger("Confidence", "MinLapsForReproducibility", g_thresholds.minLapsForReproducibility);
+
+	// Diagnostic engine
+	g_thresholds.understeerDetectMinPct = ini->ReadFloat("Diagnostic", "UndersteerDetectMinPct", g_thresholds.understeerDetectMinPct);
+	g_thresholds.understeerCriticalPct = ini->ReadFloat("Diagnostic", "UndersteerCriticalPct", g_thresholds.understeerCriticalPct);
+	g_thresholds.understeerProximitySpanPct = ini->ReadFloat("Diagnostic", "UndersteerProximitySpanPct", g_thresholds.understeerProximitySpanPct);
+	g_thresholds.oversteerDetectMinPct = ini->ReadFloat("Diagnostic", "OversteerDetectMinPct", g_thresholds.oversteerDetectMinPct);
+	g_thresholds.oversteerCriticalPct = ini->ReadFloat("Diagnostic", "OversteerCriticalPct", g_thresholds.oversteerCriticalPct);
+	g_thresholds.oversteerProximitySpanPct = ini->ReadFloat("Diagnostic", "OversteerProximitySpanPct", g_thresholds.oversteerProximitySpanPct);
+	g_thresholds.brakeTorqueMinForInstability = ini->ReadFloat("Diagnostic", "BrakeTorqueMinForInstability", g_thresholds.brakeTorqueMinForInstability);
+	g_thresholds.brakeLockupMinPct = ini->ReadFloat("Diagnostic", "BrakeLockupMinPct", g_thresholds.brakeLockupMinPct);
+	g_thresholds.bumpstopEngagementMinPct = ini->ReadFloat("Diagnostic", "BumpstopEngagementMinPct", g_thresholds.bumpstopEngagementMinPct);
+	g_thresholds.tcsConfounderMinPct = ini->ReadFloat("Diagnostic", "TcsConfounderMinPct", g_thresholds.tcsConfounderMinPct);
+	g_thresholds.absConfounderMinPct = ini->ReadFloat("Diagnostic", "AbsConfounderMinPct", g_thresholds.absConfounderMinPct);
+	g_thresholds.absConfounderBrakeMinPct = ini->ReadFloat("Diagnostic", "AbsConfounderBrakeMinPct", g_thresholds.absConfounderBrakeMinPct);
 
 }
 

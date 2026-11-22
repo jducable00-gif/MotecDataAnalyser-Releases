@@ -956,6 +956,22 @@ int main() {
     CHECK(std::fabs(g_thresholds.confidenceMedium - 0.60) < 1e-9);
     CHECK(std::fabs(g_thresholds.confidenceHigh   - 0.85) < 1e-9);
 
+    // P1-3: the diagnostic detectors read g_thresholds instead of inline literals.
+    // These defaults are exactly the literals they used to hard-code, so pinning
+    // them here means a stray edit cannot silently retune every detector.
+    CHECK(std::fabs(g_thresholds.understeerDetectMinPct       - 30.0) < 1e-9);
+    CHECK(std::fabs(g_thresholds.understeerCriticalPct        - 70.0) < 1e-9);
+    CHECK(std::fabs(g_thresholds.understeerProximitySpanPct   - 70.0) < 1e-9);
+    CHECK(std::fabs(g_thresholds.oversteerDetectMinPct        - 25.0) < 1e-9);
+    CHECK(std::fabs(g_thresholds.oversteerCriticalPct         - 60.0) < 1e-9);
+    CHECK(std::fabs(g_thresholds.oversteerProximitySpanPct    - 75.0) < 1e-9);
+    CHECK(std::fabs(g_thresholds.brakeTorqueMinForInstability -  1.0) < 1e-9);
+    CHECK(std::fabs(g_thresholds.brakeLockupMinPct            -  3.0) < 1e-9);
+    CHECK(std::fabs(g_thresholds.bumpstopEngagementMinPct     -  5.0) < 1e-9);
+    CHECK(std::fabs(g_thresholds.tcsConfounderMinPct          - 10.0) < 1e-9);
+    CHECK(std::fabs(g_thresholds.absConfounderMinPct          - 15.0) < 1e-9);
+    CHECK(std::fabs(g_thresholds.absConfounderBrakeMinPct     - 10.0) < 1e-9);
+
     testPhaseSegmentation();
     testChannelAbsentMatrix();
     testCauseRankingAndLabels();

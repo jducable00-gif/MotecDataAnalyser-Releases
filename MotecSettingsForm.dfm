@@ -627,6 +627,185 @@ object FormMotecSettings: TFormMotecSettings
         end
       end
     end
+    object TabDiagnostics: TTabSheet
+      Caption = 'Diagnostics'
+      object GroupDiagnostics: TGroupBox
+        Left = 16
+        Top = 16
+        Width = 552
+        Height = 244
+        Caption = 'Diagnostic Engine'
+        TabOrder = 0
+        object LblUsDetectMin: TLabel
+          Left = 16
+          Top = 32
+          Width = 140
+          Height = 15
+          Caption = 'Understeer detect min (%):'
+        end
+        object LblUsCritical: TLabel
+          Left = 16
+          Top = 64
+          Width = 130
+          Height = 15
+          Caption = 'Understeer critical (%):'
+        end
+        object LblUsProximitySpan: TLabel
+          Left = 16
+          Top = 96
+          Width = 155
+          Height = 15
+          Caption = 'Understeer proximity span (%):'
+        end
+        object LblOsDetectMin: TLabel
+          Left = 16
+          Top = 128
+          Width = 135
+          Height = 15
+          Caption = 'Oversteer detect min (%):'
+        end
+        object LblOsCritical: TLabel
+          Left = 16
+          Top = 160
+          Width = 125
+          Height = 15
+          Caption = 'Oversteer critical (%):'
+        end
+        object LblOsProximitySpan: TLabel
+          Left = 16
+          Top = 192
+          Width = 150
+          Height = 15
+          Caption = 'Oversteer proximity span (%):'
+        end
+        object LblBrakeTorqueMinInstab: TLabel
+          Left = 288
+          Top = 32
+          Width = 150
+          Height = 15
+          Caption = 'Brake torque min for instab.:'
+        end
+        object LblBrakeLockupMin: TLabel
+          Left = 288
+          Top = 64
+          Width = 120
+          Height = 15
+          Caption = 'Brake lockup min (%):'
+        end
+        object LblBumpstopEngageMin: TLabel
+          Left = 288
+          Top = 96
+          Width = 150
+          Height = 15
+          Caption = 'Bumpstop engagement min (%):'
+        end
+        object LblTcsConfounderMin: TLabel
+          Left = 288
+          Top = 128
+          Width = 130
+          Height = 15
+          Caption = 'TCS confounder min (%):'
+        end
+        object LblAbsConfounderMin: TLabel
+          Left = 288
+          Top = 160
+          Width = 130
+          Height = 15
+          Caption = 'ABS confounder min (%):'
+        end
+        object LblAbsConfounderBrakeMin: TLabel
+          Left = 288
+          Top = 192
+          Width = 160
+          Height = 15
+          Caption = 'ABS confounder brake min (%):'
+        end
+        object EditUsDetectMin: TEdit
+          Left = 196
+          Top = 30
+          Width = 60
+          Height = 23
+          TabOrder = 0
+        end
+        object EditUsCritical: TEdit
+          Left = 196
+          Top = 62
+          Width = 60
+          Height = 23
+          TabOrder = 1
+        end
+        object EditUsProximitySpan: TEdit
+          Left = 196
+          Top = 94
+          Width = 60
+          Height = 23
+          TabOrder = 2
+        end
+        object EditOsDetectMin: TEdit
+          Left = 196
+          Top = 126
+          Width = 60
+          Height = 23
+          TabOrder = 3
+        end
+        object EditOsCritical: TEdit
+          Left = 196
+          Top = 158
+          Width = 60
+          Height = 23
+          TabOrder = 4
+        end
+        object EditOsProximitySpan: TEdit
+          Left = 196
+          Top = 190
+          Width = 60
+          Height = 23
+          TabOrder = 5
+        end
+        object EditBrakeTorqueMinInstab: TEdit
+          Left = 476
+          Top = 30
+          Width = 60
+          Height = 23
+          TabOrder = 6
+        end
+        object EditBrakeLockupMin: TEdit
+          Left = 476
+          Top = 62
+          Width = 60
+          Height = 23
+          TabOrder = 7
+        end
+        object EditBumpstopEngageMin: TEdit
+          Left = 476
+          Top = 94
+          Width = 60
+          Height = 23
+          TabOrder = 8
+        end
+        object EditTcsConfounderMin: TEdit
+          Left = 476
+          Top = 126
+          Width = 60
+          Height = 23
+          TabOrder = 9
+        end
+        object EditAbsConfounderMin: TEdit
+          Left = 476
+          Top = 158
+          Width = 60
+          Height = 23
+          TabOrder = 10
+        end
+        object EditAbsConfounderBrakeMin: TEdit
+          Left = 476
+          Top = 190
+          Width = 60
+          Height = 23
+          TabOrder = 11
+        end
+      end
+    end
   end
   object ButtonSave: TButton
     Left = 384

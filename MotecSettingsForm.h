@@ -120,6 +120,34 @@ __published:
     TEdit *EditWebPort;
     TLabel *LblWebHint;
 
+    // Diagnostics Tab: diagnostic-engine thresholds (REMEDIATION_PLAN P1-3)
+    TTabSheet *TabDiagnostics;
+    TGroupBox *GroupDiagnostics;
+    TLabel *LblUsDetectMin;
+    TLabel *LblUsCritical;
+    TLabel *LblUsProximitySpan;
+    TLabel *LblOsDetectMin;
+    TLabel *LblOsCritical;
+    TLabel *LblOsProximitySpan;
+    TLabel *LblBrakeTorqueMinInstab;
+    TLabel *LblBrakeLockupMin;
+    TLabel *LblBumpstopEngageMin;
+    TLabel *LblTcsConfounderMin;
+    TLabel *LblAbsConfounderMin;
+    TLabel *LblAbsConfounderBrakeMin;
+    TEdit *EditUsDetectMin;
+    TEdit *EditUsCritical;
+    TEdit *EditUsProximitySpan;
+    TEdit *EditOsDetectMin;
+    TEdit *EditOsCritical;
+    TEdit *EditOsProximitySpan;
+    TEdit *EditBrakeTorqueMinInstab;
+    TEdit *EditBrakeLockupMin;
+    TEdit *EditBumpstopEngageMin;
+    TEdit *EditTcsConfounderMin;
+    TEdit *EditAbsConfounderMin;
+    TEdit *EditAbsConfounderBrakeMin;
+
     // Buttons
     TButton *ButtonSave;
     TButton *ButtonCancel;

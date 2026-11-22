@@ -140,7 +140,7 @@ public:
         if (provider.hasValue(AnalysisAlias::TcsActivePct)) {
             double tcs = 0.0;
             provider.getValue(AnalysisAlias::TcsActivePct, tcs);
-            if (tcs > 10.0) {
+            if (tcs > g_thresholds.tcsConfounderMinPct) {
                 snprintf(buf, sizeof(buf), tr("TCS active on %.0f%% of samples", "TCS actif sur %.0f%% des échantillons").c_str(), pct(tcs));
                 f.confounders.push_back(std::string(buf));
             }
@@ -187,14 +187,14 @@ public:
 
         // Detection: significant fraction of entry-phase samples show understeer indicators,
         // AND there is meaningful lateral load (not straight-line noise)
-        if (understeerPctEntry < 30.0 || std::abs(latG) < 0.2) return {};  // no symptom
+        if (understeerPctEntry < g_thresholds.understeerDetectMinPct || std::abs(latG) < 0.2) return {};  // no symptom
 
         // Phase 1: only entry-phase indicator aliases exist (no UndersteerIndicatorsExitPct),
         // so detection is entry-dominant. Exit variant arrives with cross-phase segmentation.
         const char* symptomId = "front_understeer_entry";
 
         // --- Confidence components ---
-        double proximity  = std::min(1.0, (understeerPctEntry - 30.0) / 70.0);  // 30%→0, 100%→1
+        double proximity  = std::min(1.0, (understeerPctEntry - g_thresholds.understeerDetectMinPct) / g_thresholds.understeerProximitySpanPct);
         double scVal2 = 0.0;  // entry-phase handling sample count (optional channel)
         if (!provider.hasValue(AnalysisAlias::HandlingSampleCountEntry) || !provider.getValue(AnalysisAlias::HandlingSampleCountEntry, scVal2))
             return {};  // required for confidence — abstain
@@ -203,7 +203,7 @@ public:
 
         DiagnosticFinding f;
         f.symptomId    = symptomId;
-        f.severity     = understeerPctEntry > 70.0 ? AnalysisSeverity::Critical : AnalysisSeverity::Warning;
+        f.severity     = understeerPctEntry > g_thresholds.understeerCriticalPct ? AnalysisSeverity::Critical : AnalysisSeverity::Warning;
         f.confidence   = computeDiagnosticConfidence(proximity, sampleCount, 1, coverage);
         f.dataQualityLabel = diagnosticConfidenceLabel(f.confidence);
         f.phaseWindow  = tr("corner entry", "entrée de virage");
@@ -279,14 +279,14 @@ public:
         provider.getValue(AnalysisAlias::LatGAvg, latG);
 
         // Detection: significant fraction of exit-phase samples show oversteer indicators
-        if (oversteerPctExit < 25.0 || std::abs(latG) < 0.15) return {};  // no symptom
+        if (oversteerPctExit < g_thresholds.oversteerDetectMinPct || std::abs(latG) < 0.15) return {};  // no symptom
 
         const char* symptomId = "rear_oversteer_entry";
         // Phase-1 note: no OversteerIndicatorsEntryPct alias exists, so the detector is
         // exit-phase only; cross-phase comparison arrives with segmentation (Phase 2).
 
         // --- Confidence components ---
-        double proximity  = std::min(1.0, (oversteerPctExit - 25.0) / 75.0);
+        double proximity  = std::min(1.0, (oversteerPctExit - g_thresholds.oversteerDetectMinPct) / g_thresholds.oversteerProximitySpanPct);
         double scVal3 = 0.0;  // exit-phase handling sample count (optional channel)
         if (!provider.hasValue(AnalysisAlias::HandlingSampleCountExit) || !provider.getValue(AnalysisAlias::HandlingSampleCountExit, scVal3))
             return {};  // required for confidence — abstain
@@ -295,7 +295,7 @@ public:
 
         DiagnosticFinding f;
         f.symptomId    = symptomId;
-        f.severity     = oversteerPctExit > 60.0 ? AnalysisSeverity::Critical : AnalysisSeverity::Warning;
+        f.severity     = oversteerPctExit > g_thresholds.oversteerCriticalPct ? AnalysisSeverity::Critical : AnalysisSeverity::Warning;
         f.confidence   = computeDiagnosticConfidence(proximity, sampleCount, 1, coverage);
         f.dataQualityLabel = diagnosticConfidenceLabel(f.confidence);
         f.phaseWindow  = tr("corner exit", "sortie de virage");
@@ -318,7 +318,7 @@ public:
         if (provider.hasValue(AnalysisAlias::AbsActivePct)) {
             double abs = 0.0;
             provider.getValue(AnalysisAlias::AbsActivePct, abs);
-            if (abs > 15.0) {
+            if (abs > g_thresholds.absConfounderMinPct) {
                 snprintf(buf, sizeof(buf), tr("ABS active on %.0f%% of braking samples", "ABS actif sur %.0f%% des échantillons de freinage").c_str(), pct(abs));
                 f.confounders.push_back(std::string(buf));
             }
@@ -362,7 +362,7 @@ public:
 
         double brakeTorqueFront = 0.0;
         provider.getValue(AnalysisAlias::BrakeTorqueFrontAvg, brakeTorqueFront);  // required channel
-        if (brakeTorqueFront < 1.0) return {};  // not braking — no symptom to detect
+        if (brakeTorqueFront < g_thresholds.brakeTorqueMinForInstability) return {};  // not braking — no symptom to detect
 
         // Phase-1 limitation: per-corner wheel speeds are NOT exposed via DataProvider.
         // We use axle-level front/rear speed comparison as a proxy for instability:
@@ -401,12 +401,12 @@ public:
             }
         }
 
-        // Detection: >3% instability score during braking
-        const double lockupThresholdPct = 3.0;
+        // Detection: instability score above the configured threshold during braking
+        const double lockupThresholdPct = g_thresholds.brakeLockupMinPct;
         if (instabilityScore < lockupThresholdPct) return {};  // no instability detected
 
         // --- Confidence components ---
-        double proximity  = std::min(1.0, (instabilityScore - lockupThresholdPct) / lockupThresholdPct);  // 3%→0, 6%+→1
+        double proximity  = std::min(1.0, (instabilityScore - lockupThresholdPct) / lockupThresholdPct);  // threshold→0, 2x threshold→1
         int sampleCount   = g_thresholds.minHandlingSamples;  // brake samples not separately tracked in Phase 1
         double coverage   = computeChannelCoverage(req, provider);
 
@@ -431,7 +431,7 @@ public:
         if (provider.hasValue(AnalysisAlias::AbsActivePct)) {
             double abs = 0.0;
             provider.getValue(AnalysisAlias::AbsActivePct, abs);
-            if (abs > 10.0) {
+            if (abs > g_thresholds.absConfounderBrakeMinPct) {
                 snprintf(buf, sizeof(buf), tr("ABS active on %.0f%% of braking samples", "ABS actif sur %.0f%% des échantillons de freinage").c_str(), pct(abs));
                 f.confounders.push_back(std::string(buf));
             }
@@ -473,8 +473,7 @@ public:
 
         double bsLF = 0.0;
         provider.getValue(AnalysisAlias::BumpStopEngagementPctLF, bsLF);
-        // Phase-1 constant: no bumpstop-max threshold in Thresholds yet (only bumpStopMin).
-        const double bumpstopThresholdPct = 5.0;
+        const double bumpstopThresholdPct = g_thresholds.bumpstopEngagementMinPct;
 
         if (bsLF < bumpstopThresholdPct) return {};  // no excessive engagement on LF
 

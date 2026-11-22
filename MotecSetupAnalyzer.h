@@ -274,6 +274,22 @@ struct Thresholds {
     double histogramMinYPct = 20.0;   // Minimum displayed Y-axis range (%) — floor so small data isn't stretched to full scale
 	double damperSlowSpeedRange = 50.0; // Symmetrical range around 0 to highlight slow damper section
 
+    // Diagnostic detectors (DiagnosticEngine.h). Persisted in the [Diagnostic]
+    // INI section. Defaults are the literals these detectors used before they
+    // were made configurable, so shipping them changes nothing.
+    double understeerDetectMinPct    = 30.0;  // % of entry samples with understeer indicators needed to fire
+    double understeerCriticalPct     = 70.0;  // above this the finding is Critical instead of Warning
+    double understeerProximitySpanPct = 70.0; // % above the detect gate that saturates confidence at 1.0
+    double oversteerDetectMinPct     = 25.0;  // % of exit samples with oversteer indicators needed to fire
+    double oversteerCriticalPct      = 60.0;  // above this the finding is Critical instead of Warning
+    double oversteerProximitySpanPct = 75.0;  // % above the detect gate that saturates confidence at 1.0
+    double brakeTorqueMinForInstability = 1.0; // front brake torque below this = not braking, detector abstains
+    double brakeLockupMinPct         = 3.0;   // axle instability score (%) needed to report brake_instability
+    double bumpstopEngagementMinPct  = 5.0;   // bumpstop engagement (%) needed to report bumpstop_engagement
+    double tcsConfounderMinPct       = 10.0;  // TCS activity (%) above which it is listed as a confounder
+    double absConfounderMinPct       = 15.0;  // ABS activity (%) above which it confounds oversteer
+    double absConfounderBrakeMinPct  = 10.0;  // ABS activity (%) above which it confounds brake instability
+
     // Per-profile accessors
     double pressureLow(ChannelProfile) const {
         return pressureLowPsi;

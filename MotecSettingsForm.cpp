@@ -131,6 +131,20 @@ void TFormMotecSettings::LoadFromThresholds()
     EditWaterTempMax->Text = FloatToStr(g_thresholds.waterTempMax);
     EditOilTempMax->Text = FloatToStr(g_thresholds.oilTempMax);
 
+    // Diagnostic engine
+    EditUsDetectMin->Text = FloatToStr(g_thresholds.understeerDetectMinPct);
+    EditUsCritical->Text = FloatToStr(g_thresholds.understeerCriticalPct);
+    EditUsProximitySpan->Text = FloatToStr(g_thresholds.understeerProximitySpanPct);
+    EditOsDetectMin->Text = FloatToStr(g_thresholds.oversteerDetectMinPct);
+    EditOsCritical->Text = FloatToStr(g_thresholds.oversteerCriticalPct);
+    EditOsProximitySpan->Text = FloatToStr(g_thresholds.oversteerProximitySpanPct);
+    EditBrakeTorqueMinInstab->Text = FloatToStr(g_thresholds.brakeTorqueMinForInstability);
+    EditBrakeLockupMin->Text = FloatToStr(g_thresholds.brakeLockupMinPct);
+    EditBumpstopEngageMin->Text = FloatToStr(g_thresholds.bumpstopEngagementMinPct);
+    EditTcsConfounderMin->Text = FloatToStr(g_thresholds.tcsConfounderMinPct);
+    EditAbsConfounderMin->Text = FloatToStr(g_thresholds.absConfounderMinPct);
+    EditAbsConfounderBrakeMin->Text = FloatToStr(g_thresholds.absConfounderBrakeMinPct);
+
     // PMR UDP network settings (from INI, not g_thresholds).
     // Empty stored value → show a grayed-out hint; empty still means "all interfaces".
     String pmrAddrStored = ReadPmrBindAddressSetting().Trim();
@@ -216,6 +230,20 @@ void TFormMotecSettings::SaveToThresholds()
         g_thresholds.waterTempMax = StrToFloat(EditWaterTempMax->Text);
         g_thresholds.oilTempMax = StrToFloat(EditOilTempMax->Text);
 
+        // Diagnostic engine
+        g_thresholds.understeerDetectMinPct      = StrToFloatDef(EditUsDetectMin->Text, g_thresholds.understeerDetectMinPct);
+        g_thresholds.understeerCriticalPct       = StrToFloatDef(EditUsCritical->Text, g_thresholds.understeerCriticalPct);
+        g_thresholds.understeerProximitySpanPct  = StrToFloatDef(EditUsProximitySpan->Text, g_thresholds.understeerProximitySpanPct);
+        g_thresholds.oversteerDetectMinPct       = StrToFloatDef(EditOsDetectMin->Text, g_thresholds.oversteerDetectMinPct);
+        g_thresholds.oversteerCriticalPct        = StrToFloatDef(EditOsCritical->Text, g_thresholds.oversteerCriticalPct);
+        g_thresholds.oversteerProximitySpanPct   = StrToFloatDef(EditOsProximitySpan->Text, g_thresholds.oversteerProximitySpanPct);
+        g_thresholds.brakeTorqueMinForInstability = StrToFloatDef(EditBrakeTorqueMinInstab->Text, g_thresholds.brakeTorqueMinForInstability);
+        g_thresholds.brakeLockupMinPct           = StrToFloatDef(EditBrakeLockupMin->Text, g_thresholds.brakeLockupMinPct);
+        g_thresholds.bumpstopEngagementMinPct    = StrToFloatDef(EditBumpstopEngageMin->Text, g_thresholds.bumpstopEngagementMinPct);
+        g_thresholds.tcsConfounderMinPct         = StrToFloatDef(EditTcsConfounderMin->Text, g_thresholds.tcsConfounderMinPct);
+        g_thresholds.absConfounderMinPct         = StrToFloatDef(EditAbsConfounderMin->Text, g_thresholds.absConfounderMinPct);
+        g_thresholds.absConfounderBrakeMinPct    = StrToFloatDef(EditAbsConfounderBrakeMin->Text, g_thresholds.absConfounderBrakeMinPct);
+
     } catch (...) {
         ShowMessage("Error: Invalid input values.");
         throw; 
@@ -260,6 +288,19 @@ void __fastcall TFormMotecSettings::ButtonSaveClick(TObject *Sender)
             ini->WriteFloat("Handling", "SteerMinCornering", g_thresholds.steerMinCornering);
             ini->WriteFloat("Lap", "MinValidTimeMult", g_thresholds.minValidLapTimeMultiplier);
             ini->WriteFloat("Lap", "MaxValidTimeMult", g_thresholds.maxValidLapTimeMultiplier);
+
+            ini->WriteFloat("Diagnostic", "UndersteerDetectMinPct", g_thresholds.understeerDetectMinPct);
+            ini->WriteFloat("Diagnostic", "UndersteerCriticalPct", g_thresholds.understeerCriticalPct);
+            ini->WriteFloat("Diagnostic", "UndersteerProximitySpanPct", g_thresholds.understeerProximitySpanPct);
+            ini->WriteFloat("Diagnostic", "OversteerDetectMinPct", g_thresholds.oversteerDetectMinPct);
+            ini->WriteFloat("Diagnostic", "OversteerCriticalPct", g_thresholds.oversteerCriticalPct);
+            ini->WriteFloat("Diagnostic", "OversteerProximitySpanPct", g_thresholds.oversteerProximitySpanPct);
+            ini->WriteFloat("Diagnostic", "BrakeTorqueMinForInstability", g_thresholds.brakeTorqueMinForInstability);
+            ini->WriteFloat("Diagnostic", "BrakeLockupMinPct", g_thresholds.brakeLockupMinPct);
+            ini->WriteFloat("Diagnostic", "BumpstopEngagementMinPct", g_thresholds.bumpstopEngagementMinPct);
+            ini->WriteFloat("Diagnostic", "TcsConfounderMinPct", g_thresholds.tcsConfounderMinPct);
+            ini->WriteFloat("Diagnostic", "AbsConfounderMinPct", g_thresholds.absConfounderMinPct);
+            ini->WriteFloat("Diagnostic", "AbsConfounderBrakeMinPct", g_thresholds.absConfounderBrakeMinPct);
 
         } __finally {
             delete ini;
@@ -418,6 +459,21 @@ void TFormMotecSettings::TranslateUI()
     LblWebHint->Caption = isFr
 		? "(Quand activé, un serveur web local permet aux appareils Mobiles de voir les résultats d'analyse automatiquement.\r\nNote : le Pare-feu Windows demandera une autorisation à la première activation pour le port configuré.)"
         : "(When enabled, a local web server runs so mobil devices can view analysis results automatically.\r\nNote: Windows Firewall will prompt once on first start to allow inbound connections on the configured port.)";
+
+    TabDiagnostics->Caption = isFr ? "Diagnostic" : "Diagnostics";
+    GroupDiagnostics->Caption = isFr ? "Moteur de diagnostic" : "Diagnostic Engine";
+    LblUsDetectMin->Caption = isFr ? "Sous-virage : détection min (%) :" : "Understeer detect min (%):";
+    LblUsCritical->Caption = isFr ? "Sous-virage : critique (%) :" : "Understeer critical (%):";
+    LblUsProximitySpan->Caption = isFr ? "Sous-virage : plage de proximité (%) :" : "Understeer proximity span (%):";
+    LblOsDetectMin->Caption = isFr ? "Sur-virage : détection min (%) :" : "Oversteer detect min (%):";
+    LblOsCritical->Caption = isFr ? "Sur-virage : critique (%) :" : "Oversteer critical (%):";
+    LblOsProximitySpan->Caption = isFr ? "Sur-virage : plage de proximité (%) :" : "Oversteer proximity span (%):";
+    LblBrakeTorqueMinInstab->Caption = isFr ? "Couple de frein min pour instabilité :" : "Brake torque min for instability:";
+    LblBrakeLockupMin->Caption = isFr ? "Blocage de frein min (%) :" : "Brake lockup min (%):";
+    LblBumpstopEngageMin->Caption = isFr ? "Engagement butée de compression min (%) :" : "Bumpstop engagement min (%):";
+    LblTcsConfounderMin->Caption = isFr ? "Confondeur TCS min (%) :" : "TCS confounder min (%):";
+    LblAbsConfounderMin->Caption = isFr ? "Confondeur ABS min (%) :" : "ABS confounder min (%):";
+    LblAbsConfounderBrakeMin->Caption = isFr ? "Confondeur ABS : frein min (%) :" : "ABS confounder brake min (%):";
 
     ButtonSave->Caption = isFr ? "Enregistrer" : "Save";
     ButtonCancel->Caption = isFr ? "Annuler" : "Cancel";
