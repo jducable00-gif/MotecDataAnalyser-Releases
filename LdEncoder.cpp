@@ -15,6 +15,7 @@
 #include <cstdio>
 #include <cstring>
 #include <cmath>
+#include <cerrno>
 #ifdef _WIN32
 #   include <direct.h>
 #endif
@@ -161,10 +162,10 @@ void WriteLdxBeacons(const std::string& ldxPath, const std::vector<int64_t>& bea
     std::fclose(fp);
 }
 
-void EnsurePathExists(const std::string& dirPath) {
+bool EnsurePathExists(const std::string& dirPath) {
 #ifdef _WIN32
     if (dirPath.empty())
-        return;
+        return false;
     // Create each intermediate directory segment (_mkdir fails on existing dirs — that's fine).
     for (size_t i = 1; i < dirPath.size(); ++i) {
         if (dirPath[i] == '\\' || dirPath[i] == '/') {
@@ -172,6 +173,10 @@ void EnsurePathExists(const std::string& dirPath) {
             _mkdir(sub.c_str());   // ignore result: existing directories are OK
         }
     }
-    _mkdir(dirPath.c_str());
+    // The final segment decides success: created now, or already present (EEXIST).
+    const int result = _mkdir(dirPath.c_str());
+    return result == 0 || errno == EEXIST;
+#else
+    return false;   // non-Windows not supported
 #endif
 }

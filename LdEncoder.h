@@ -29,4 +29,5 @@ bool WriteLdFile(const std::string& path, const LdExportOptions& opts,
 void WriteLdxBeacons(const std::string& ldxPath, const std::vector<int64_t>& beaconTimesUs);
 
 // Creates all intermediate directories of dirPath if they don't exist. No-op on failure.
-void EnsurePathExists(const std::string& dirPath);
+// Returns true if directory was created or already existed, false otherwise.
+bool EnsurePathExists(const std::string& dirPath);
