@@ -132,7 +132,7 @@ bool DecodeMotecLd(const std::string& inputFile,
     std::vector<unsigned long> visited;
     bool hasIncompleteData = false;
     unsigned long block = headerStart;
-    while (block != 0 && block + 24 < data.size() &&
+    while (block != 0 && block < data.size() && data.size() - block >= 24 &&
         std::find(visited.begin(), visited.end(), block) == visited.end())
     {
         visited.push_back(block);
@@ -147,9 +147,16 @@ bool DecodeMotecLd(const std::string& inputFile,
     }
 
     columns.clear();
+    // Widest fixed-offset numeric field read from a block header below is
+    // decimalShift at start+30 (2 bytes). The link-list walk above only
+    // guarantees 24 bytes, so a file truncated mid-header would read past the
+    // end here. ReadText() clamps itself, so only the numeric reads need this.
+    const size_t kBlockHeaderBytes = 32;
     for (size_t index = 0; index < blocks.size(); ++index)
     {
         unsigned long start = blocks[index];
+        if (start + kBlockHeaderBytes > data.size())
+            continue;
         unsigned long dataStart = ReadU32(data, start + 8);
         unsigned long count = ReadU32(data, start + 12);
         unsigned short type = ReadU16(data, start + 18);
