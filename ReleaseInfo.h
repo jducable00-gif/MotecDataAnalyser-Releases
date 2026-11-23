@@ -136,6 +136,9 @@ struct AppRelease {
 // compareVersions("V5.6", "v5.7") -> -1 : insensible au préfixe v/V et aux
 // majuscules, comparaison numérique segment par segment (5.10 > 5.9).
 // Retourne -1 si a < b, 0 si égaux, +1 si a > b ; segments manquants = 0.
+// A segments égaux, une pré-release ("-pre", "-rc", "-beta") est classée
+// AU-DESSOUS de la release finale du même numéro ; deux pré-releases du même
+// numéro sont égales entre elles (pas de précédence pre < rc < beta).
 // ===============================
 int compareVersions(const std::string& a, const std::string& b);
 

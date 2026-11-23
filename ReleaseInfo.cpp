@@ -43,7 +43,14 @@ std::string toUtf8(const std::wstring& s) {                // inverse de toWideU
 static std::string normalizeLineEndings(const std::string& in) {
     std::string out; out.reserve(in.size());   // un \n devient 2 octets (\r\n), reallocation eventuelle sans consequence
     for (size_t i = 0; i < in.size(); ++i) {
-        if (in[i] == '\r') { out.push_back('\r'); if (i + 1 < in.size() && in[i+1] == '\n') ++i; }
+        // CR+LF est deja la forme cible : on le recopie tel quel et on consomme le LF.
+        // Un CR seul ou un LF seul deviennent CR+LF. L'ancienne branche "if (in[i]=='\r')"
+        // poussait le CR puis sautait le LF, ce qui convertissait CRLF en CR seul : les
+        // notes de version ne se coupaient plus sur les fins de ligne deja correctes.
+        if (in[i] == '\r') {
+            out += "\r\n";
+            if (i + 1 < in.size() && in[i+1] == '\n') ++i;
+        }
         else if (in[i] == '\n') { out += "\r\n"; }
         else out.push_back(in[i]);
     }
@@ -182,8 +189,12 @@ static std::vector<int> versionSegments(const std::string& s) {
             segs.push_back(cur);   // séparateur de segments ("5.6" -> [5, 6])
             cur = -1;
         } else {
-            if (cur != -1) segs.push_back(cur);
-            break; // Fin du parsing numérique dès le premier caractère non-chiffre/point après un chiffre.
+            // Fin du parsing numérique dès le premier caractère non-chiffre/point après un chiffre.
+            // Clôture le segment en cours ET le marque consommé : sans "cur = -1", le
+            // "if (cur != -1)" final le pousserait une seconde fois ("5.7.1-rc1" donnait
+            // [5,7,1,1], ce qui classait une pré-release AU-DESSUS de la release finale).
+            if (cur != -1) { segs.push_back(cur); cur = -1; }
+            break;
         }
     }
     if (cur != -1) segs.push_back(cur);
