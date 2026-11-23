@@ -202,18 +202,18 @@ void TFormMotecSettings::SaveToThresholds()
 {
     try {
         // Update global g_thresholds from UI
-        g_thresholds.minDamperSamples = (int)StrToInt(EditMinDamperSamples->Text);
+        g_thresholds.minDamperSamples = StrToIntDef(EditMinDamperSamples->Text, g_thresholds.minDamperSamples);
         g_thresholds.minValidLapTimeMultiplier = StrToFloatDef(EditMinValidLapTime->Text, g_thresholds.minValidLapTimeMultiplier);
         g_thresholds.maxValidLapTimeMultiplier = StrToFloatDef(EditMaxValidLapTime->Text, g_thresholds.maxValidLapTimeMultiplier);
 
-        g_thresholds.pressureLowPsi = StrToFloat(EditPressLow->Text);
-        g_thresholds.pressureHighPsi = StrToFloat(EditPressHigh->Text);
+        g_thresholds.pressureLowPsi = StrToFloatDef(EditPressLow->Text, g_thresholds.pressureLowPsi);
+        g_thresholds.pressureHighPsi = StrToFloatDef(EditPressHigh->Text, g_thresholds.pressureHighPsi);
 
         g_thresholds.camberMinSpreadFront  = StrToFloatDef(EditFrontMinSpread->Text,  g_thresholds.camberMinSpreadFront);
         g_thresholds.camberMaxSpreadFront  = StrToFloatDef(EditFrontMaxSpread->Text,  g_thresholds.camberMaxSpreadFront);
         g_thresholds.camberMinSpreadRear   = StrToFloatDef(EditRearMinSpread->Text,   g_thresholds.camberMinSpreadRear);
         g_thresholds.camberMaxSpreadRear   = StrToFloatDef(EditRearMaxSpread->Text,   g_thresholds.camberMaxSpreadRear);
-        g_thresholds.rearOuterVsFrontStiffC = StrToFloat(EditRearOuterVsFrontStiffC->Text);
+        g_thresholds.rearOuterVsFrontStiffC = StrToFloatDef(EditRearOuterVsFrontStiffC->Text, g_thresholds.rearOuterVsFrontStiffC);
 
         // Damper 4-zone targets (%)
         // Damper 4-zone targets (%)
@@ -229,12 +229,12 @@ void TFormMotecSettings::SaveToThresholds()
         g_thresholds.histogramYOffset = StrToFloatDef(EditHistogramYOffset->Text, g_thresholds.histogramYOffset);
         g_thresholds.histogramMinYPct = StrToFloatDef(EditHistogramMinYPct->Text, g_thresholds.histogramMinYPct);
 
-        g_thresholds.brakePedalMin = StrToFloat(EditBrakePedalMin->Text);
-        g_thresholds.throttleMaxBraking = StrToFloat(EditThrottleMaxBraking->Text);
-        g_thresholds.steerMinCornering = StrToFloat(EditSteerMinCornering->Text);
+        g_thresholds.brakePedalMin = StrToFloatDef(EditBrakePedalMin->Text, g_thresholds.brakePedalMin);
+        g_thresholds.throttleMaxBraking = StrToFloatDef(EditThrottleMaxBraking->Text, g_thresholds.throttleMaxBraking);
+        g_thresholds.steerMinCornering = StrToFloatDef(EditSteerMinCornering->Text, g_thresholds.steerMinCornering);
 
-        g_thresholds.waterTempMax = StrToFloat(EditWaterTempMax->Text);
-        g_thresholds.oilTempMax = StrToFloat(EditOilTempMax->Text);
+        g_thresholds.waterTempMax = StrToFloatDef(EditWaterTempMax->Text, g_thresholds.waterTempMax);
+        g_thresholds.oilTempMax = StrToFloatDef(EditOilTempMax->Text, g_thresholds.oilTempMax);
 
         // Diagnostic engine
         g_thresholds.understeerDetectMinPct      = StrToFloatDef(EditUsDetectMin->Text, g_thresholds.understeerDetectMinPct);
