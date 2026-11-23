@@ -99,6 +99,10 @@ $HARNESS = @(
     @{ Name="front_understeer_units"; Exe="test_front_understeer_units.exe";
         Args=@("-I..","-o","test_front_understeer_units.exe", "..\RuleConfig.cpp",
               "test_front_understeer_units.cpp", "rtl.lib") },
+    # P2-5: AnalysisResult category -> ReportSection routing. mapAnalysisResultToReportSection is
+    # inline in MotecSetupAnalyzer.h and touches nothing else, so the test TU alone is compiled.
+    @{ Name="section_mapping";   Exe="test_section_mapping.exe";
+        Args=@("-I..","-o","test_section_mapping.exe", "test_section_mapping.cpp", "rtl.lib") },
     # P1-12 regression: buildDataProviderFromLap ride-height fallback. The builder is inline in
     # MotecSetupAnalyzer.h; RuleConfig.cpp is only needed for the mapping.json Rake row in test H.
     @{ Name="ride_height_fallback"; Exe="test_ride_height_fallback.exe";

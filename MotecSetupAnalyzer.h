@@ -607,11 +607,18 @@ struct AnalysisResult {
     std::string recommendation;
 };
 
+// Uppercases and drops spaces, hyphens and underscores so "Engine Cooling",
+// "engine_cooling" and "ENGINECOOLING" all compare equal. Without the strip,
+// the multi-word aliases below were unreachable (REMEDIATION_PLAN P2-5).
 inline std::string normalizeCategoryName(const std::string& category) {
-    std::string normalized = category;
-    std::transform(normalized.begin(), normalized.end(), normalized.begin(), [](unsigned char c) {
-        return static_cast<char>(std::toupper(c));
-    });
+    std::string normalized;
+    normalized.reserve(category.size());
+    for (std::size_t i = 0; i < category.size(); ++i) {
+        const char c = category[i];
+        if (c == ' ' || c == '-' || c == '_')
+            continue;
+        normalized.push_back(static_cast<char>(std::toupper(static_cast<unsigned char>(c))));
+    }
     return normalized;
 }
 
@@ -619,7 +626,7 @@ inline ReportSection mapAnalysisResultToReportSection(const AnalysisResult& resu
     const std::string category = normalizeCategoryName(result.category);
     if (category == "ENGINE" || category == "ENGINECOOLING" || category == "COOLING")
         return ReportSection::EngineCooling;
-    if (category == "TYRES" || category == "TYRE")
+    if (category == "TYRES" || category == "TYRE" || category == "TIRES" || category == "TIRE")
         return ReportSection::Tyre;
     if (category == "BRAKES" || category == "BRAKE")
         return ReportSection::Brake;
@@ -1083,23 +1090,11 @@ struct CauseEntry {
     std::string direction;    // e.g. "softer", "stiffer", "reduce", "increase"
 };
 
-// ===============================
-// Recommendation: structured diagnostic output replacing the old flat RecItem.
-// Contains confidence, evidence, possible causes, and validation channels.
-// ===============================
-struct Recommendation {
-    std::string symptom;              // e.g. "rear_traction_loss_on_exit"
-    std::string text;                 // display text (localized)
-    bool issue = false;               // true = problem detected
-    double confidence = 0.0;          // 0.0 — 1.0
-    std::string dataQuality;          // "HIGH" / "MEDIUM" / "LOW" / "INSUFFICIENT"
-    std::vector<std::string> evidence;   // e.g. ["rear wheel slip +14%", "rebound velocity 320 mm/s"]
-    std::vector<CauseEntry> possibleCauses;
-    std::string direction;            // "softer" / "stiffer" / "reduce" / "increase"
-    std::string suggestedChange;      // "-1 click" or "slightly" if amplitude uncertain
-    std::vector<std::string> validationChannels; // e.g. ["rear_wheel_slip", "exit_speed"]
-    std::string context;              // e.g. "corner exit, throttle > 70%"
-};
+// The old structured `Recommendation` aggregate (symptom / confidence /
+// evidence / possibleCauses / validationChannels) was removed with the rest of
+// the dead recommendation pipeline: DiagnosticFinding carries that data now.
+// CauseEntry stays — it is the currency of RuleConfig's symptom catalog and
+// diag::rankCauses().
 
 // ===============================
 // Phase 1 — Diagnostic Engine Types
