@@ -597,8 +597,8 @@ void TFormMotecSettings::TranslateUI()
         ? "Autoriser les autres appareils de mon réseau à ouvrir le rapport (toutes les interfaces)"
         : "Allow other devices on my network to open the report (binds all interfaces)";
     LblWebHint->Caption = isFr
-		? "(Quand activé, un serveur web local permet aux appareils Mobiles de voir les résultats d'analyse automatiquement.\r\nLe lien ci-dessous contient un jeton d'accès : toute personne qui le possède peut lire vos rapports. Le Pare-feu Windows demandera une autorisation à la première activation pour le port configuré.)"
-        : "(When enabled, a local web server runs so mobil devices can view analysis results automatically.\r\nThe link below carries an access token: anyone who has it can read your reports. Windows Firewall will prompt once on first start to allow inbound connections on the configured port.)";
+		? "(Quand activé, un serveur web local permet aux appareils mobiles de voir les résultats d'analyse.\r\nLe lien contient un jeton d'accès : toute personne qui le possède peut lire vos rapports.\r\nLe Pare-feu Windows demandera une autorisation à la première activation pour ce port.)"
+        : "(When enabled, a local web server lets connected tablets view the analysis results.\r\nThe link carries an access token: anyone who has it can read your reports.\r\nWindows Firewall prompts once on first start for this port.)";
 
     TabDiagnostics->Caption = isFr ? "Diagnostic" : "Diagnostics";
     GroupDiagnostics->Caption = isFr ? "Moteur de diagnostic" : "Diagnostic Engine";
