@@ -19,6 +19,7 @@
 #include "TabletReportPage.h"    // Phase C: self-contained tablet HTML page
 
 #include <cstdio>                // serverLog() diagnostics (fopen_s/fprintf)
+#include <cstring>               // strlen / _strnicmp for the header + query parsing
 #include <ctime>                 // timestamps in the diagnostic log
 
 #pragma comment(lib, "ws2_32")   // socket/accept/send — verify at link time
@@ -107,18 +108,100 @@ std::string readAllHeaders(SOCKET sock) {
     return data;
 }
 
-// Splits "GET /path HTTP/1.1" into method + path. Returns false on malformed input.
-bool parseRequestLine(const std::string& line, std::string& method, std::string& path) {
+// Splits "GET /path?query HTTP/1.1" into method + path + query. Returns false on
+// malformed input. `query` is the raw text after '?' (empty when there is none).
+bool parseRequestLine(const std::string& line, std::string& method,
+                      std::string& path, std::string& query) {
     size_t sp1 = line.find(' ');
     if (sp1 == std::string::npos) return false;
     size_t sp2 = line.find(' ', sp1 + 1);
     if (sp2 == std::string::npos) return false;
     method = line.substr(0, sp1);
     path   = line.substr(sp1 + 1, sp2 - sp1 - 1);
-    // Strip any query string: "/api/report?v=3" -> "/api/report".
+    // Split off the query string: "/api/report?v=3" -> path "/api/report", query "v=3".
     size_t qm = path.find('?');
-    if (qm != std::string::npos) path.erase(qm);
+    if (qm != std::string::npos) {
+        query = path.substr(qm + 1);
+        path.erase(qm);
+    }
     return !method.empty() && !path.empty();
+}
+
+// Percent-decodes the few characters a hex token can ever need. Unrecognised
+// escapes are passed through verbatim rather than dropped, so a malformed value
+// simply fails the comparison instead of accidentally matching.
+std::string urlDecode(const std::string& in) {
+    std::string out;
+    out.reserve(in.size());
+    for (size_t i = 0; i < in.size(); ++i) {
+        if (in[i] == '%' && i + 2 < in.size()) {
+            auto hex = [](char c) -> int {
+                if (c >= '0' && c <= '9') return c - '0';
+                if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+                if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+                return -1;
+            };
+            int hi = hex(in[i + 1]), lo = hex(in[i + 2]);
+            if (hi >= 0 && lo >= 0) {
+                out += static_cast<char>(hi * 16 + lo);
+                i += 2;
+                continue;
+            }
+        }
+        out += (in[i] == '+') ? ' ' : in[i];
+    }
+    return out;
+}
+
+// Case-insensitive lookup of a query parameter ("token=abc&x=1" -> "abc").
+bool findQueryParam(const std::string& query, const char* name, std::string& out) {
+    const size_t nameLen = strlen(name);
+    size_t pos = 0;
+    while (pos <= query.size()) {
+        size_t amp = query.find('&', pos);
+        if (amp == std::string::npos) amp = query.size();
+        if (amp - pos > nameLen &&
+            _strnicmp(query.c_str() + pos, name, static_cast<int>(nameLen)) == 0 &&
+            query[pos + nameLen] == '=') {
+            out = urlDecode(query.substr(pos + nameLen + 1, amp - pos - nameLen - 1));
+            return true;
+        }
+        pos = amp + 1;
+    }
+    return false;
+}
+
+// Extracts the value of a named header from the raw request block.
+bool findHeader(const std::string& raw, const char* name, std::string& out) {
+    const size_t nameLen = strlen(name);
+    size_t pos = 0;
+    while ((pos = raw.find(name, pos)) != std::string::npos) {
+        // Must be the start of a line (CRLF) and be followed by ':' (modulo spaces).
+        bool lineStart = (pos >= 2 && raw[pos - 2] == '\r' && raw[pos - 1] == '\n') || pos == 0;
+        size_t colon = pos + nameLen;
+        while (colon < raw.size() && (raw[colon] == ' ' || raw[colon] == '\t')) ++colon;
+        if (lineStart && colon < raw.size() && raw[colon] == ':') {
+            size_t start = colon + 1;
+            while (start < raw.size() && (raw[start] == ' ' || raw[start] == '\t')) ++start;
+            size_t end = raw.find("\r\n", start);
+            if (end == std::string::npos) end = raw.size();
+            out = raw.substr(start, end - start);
+            return true;
+        }
+        pos += nameLen;
+    }
+    return false;
+}
+
+// Constant-time-ish comparison: never short-circuit on the first differing byte,
+// so the loop length does not leak how much of the guess was right.
+bool tokenMatches(const std::string& expected, const std::string& given) {
+    if (expected.empty()) return false;          // no token configured -> nothing is served
+    if (given.size() != expected.size()) return false;
+    unsigned char diff = 0;
+    for (size_t i = 0; i < expected.size(); ++i)
+        diff |= static_cast<unsigned char>(expected[i] ^ given[i]);
+    return diff == 0;
 }
 
 void closeSocket(SOCKET& sock) {
@@ -182,8 +265,9 @@ void TabletReportServer::handleConnectionInner(SOCKET clientSock, TabletReportSe
     ::setsockopt(clientSock, SOL_SOCKET, SO_RCVTIMEO, (const char*)&timeoutMs, sizeof(timeoutMs));
     ::setsockopt(clientSock, SOL_SOCKET, SO_SNDTIMEO, (const char*)&timeoutMs, sizeof(timeoutMs));
 
-    std::string method, path;
-    bool ok = parseRequestLine(readAllHeaders(clientSock), method, path);
+    std::string raw = readAllHeaders(clientSock);
+    std::string method, path, query;
+    bool ok = parseRequestLine(raw, method, path, query);
 
     if (!ok) {
         sendAll(clientSock, makeResponse("400 Bad Request", "text/plain; charset=utf-8",
@@ -192,17 +276,29 @@ void TabletReportServer::handleConnectionInner(SOCKET clientSock, TabletReportSe
         // GET-only server: no body parsing for other verbs.
         sendAll(clientSock, makeResponse("405 Method Not Allowed", "text/plain; charset=utf-8",
                                          "Method not allowed\r\n"));
-    } else if (path == "/api/report") {
-        std::string payload;
-        {
-            std::lock_guard<std::mutex> lock(self->payloadMutex_);
-            // Copy under the mutex: setPayload() may swap it from the UI thread.
-            payload = self->payload_.empty() ? kEmptyDocumentJson : self->payload_;
+    } else if (path == "/api/report" || path == "/" || path == "/index.html") {
+        // P1-6: the report is not public information. Both routes need the
+        // per-session token, which the page forwards to its own poll() so a
+        // human only ever has to type it once.
+        std::string given;
+        if (!findQueryParam(query, "token", given))
+            findHeader(raw, "X-Report-Token", given);
+        if (!tokenMatches(self->token_, given)) {
+            sendAll(clientSock, makeResponse("401 Unauthorized", "text/plain; charset=utf-8",
+                                             "Missing or invalid token\r\n"));
+        } else if (path == "/api/report") {
+            std::string payload;
+            {
+                std::lock_guard<std::mutex> lock(self->payloadMutex_);
+                // Copy under the mutex: setPayload() may swap it from the UI thread.
+                payload = self->payload_.empty() ? kEmptyDocumentJson : self->payload_;
+            }
+            sendAll(clientSock, makeResponse("200 OK", "application/json; charset=utf-8", payload));
+        } else {
+            // Phase C: serve the self-contained tablet report page.
+            sendAll(clientSock, makeResponse("200 OK", "text/html; charset=utf-8",
+                                             tabletIndexHtml()));
         }
-        sendAll(clientSock, makeResponse("200 OK", "application/json; charset=utf-8", payload));
-    } else if (path == "/" || path == "/index.html") {
-        // Phase C: serve the self-contained tablet report page.
-        sendAll(clientSock, makeResponse("200 OK", "text/html; charset=utf-8", tabletIndexHtml()));
     } else {
         sendAll(clientSock, makeResponse("404 Not Found", "text/plain; charset=utf-8",
                                          "Not found\r\n"));
@@ -270,27 +366,49 @@ TabletReportServer::~TabletReportServer() {
 
 bool TabletReportServer::start() {
     if (running_.load(std::memory_order_acquire)) return true;   // already up — idempotent
+    lastError_.clear();
 
-    if (!ensureWsa()) return false;   // WSAStartup failed — no reference taken to roll back later
+    // Resolve and validate the bind address before touching Winsock, so a refused
+    // configuration never leaves a half-held WSA reference.
+    sockaddr_in addr{};
+    addr.sin_family      = AF_INET;
+    addr.sin_port        = htons(static_cast<u_short>(port_));
+    const bool wantAny = bindAddress_.empty() || bindAddress_ == "0.0.0.0" ||
+                         bindAddress_ == "*";
+    if (wantAny) {
+        if (!allowRemoteBind_) {
+            lastError_ = "Refusing to bind " + bindAddress_ +
+                         " without the LAN-exposure opt-in.";
+            return false;
+        }
+        addr.sin_addr.s_addr = htonl(INADDR_ANY);
+    } else if (::inet_pton(AF_INET, bindAddress_.c_str(), &addr.sin_addr) != 1) {
+        lastError_ = "Invalid bind address '" + bindAddress_ + "'.";
+        return false;
+    }
+
+    if (!ensureWsa()) {
+        lastError_ = "Winsock initialisation failed.";
+        return false;   // WSAStartup failed — no reference taken to roll back later
+    }
 
     wsaHeld_ = true;                  // from here on we own one WSA ref until stop() releases it (exactly once)
 
     listenSocket_ = ::socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
     int reuseAddr = 1;   // allow quick re-bind after stop() in tests / restarts
-    sockaddr_in addr{};
+    sockaddr_in boundAddr = addr;
     bool ok = (listenSocket_ != INVALID_SOCKET) &&
               (::setsockopt(listenSocket_, SOL_SOCKET, SO_REUSEADDR,
                             (const char*)&reuseAddr, sizeof(reuseAddr)) == 0);
     if (ok) {
-        // Bind to all interfaces so tablets on the LAN can reach us.
-        addr.sin_family      = AF_INET;
-        addr.sin_addr.s_addr = htonl(INADDR_ANY);
-        addr.sin_port        = htons(static_cast<u_short>(port_));
-        ok = (::bind(listenSocket_, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == 0) &&
+        ok = (::bind(listenSocket_, reinterpret_cast<sockaddr*>(&boundAddr), sizeof(boundAddr)) == 0) &&
              (::listen(listenSocket_, 128) != SOCKET_ERROR);   // backlog: Windows' SOMAXCONN is only ~5 — a burst of parallel requests (browser preconnect, tablet + PC at once) would overflow it and the OS RSTs the excess. 128 keeps them queued until a handler slot frees up.
     }
 
     if (!ok) {
+        if (lastError_.empty())
+            lastError_ = "Could not bind " + bindAddress_ + ":" + std::to_string(port_) +
+                         " (port in use or address unavailable).";
         closeSocket(listenSocket_);      // port in use / invalid — report failure to caller. wsaHeld_ stays true: stop() releases it exactly once.
         return false;                    // (stop() is idempotent and will clean up via the CAS below)
     }

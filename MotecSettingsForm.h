@@ -118,6 +118,8 @@ __published:
     TLabel *LblWebUrl;
     TLabel *LblWebPort;
     TEdit *EditWebPort;
+    TCheckBox *ChkWebServerLan;
+    TLabel *LblWebToken;
     TLabel *LblWebHint;
 
     // Diagnostics Tab: diagnostic-engine thresholds (REMEDIATION_PLAN P1-3)
@@ -158,6 +160,7 @@ __published:
     // Phase D: live start/stop on checkbox toggle (no Save needed)
     void __fastcall ChkWebServerEnabledClick(TObject *Sender);
     void __fastcall EditWebPortChange(TObject *Sender);   // keep LblWebUrl in sync while typing the port
+    void __fastcall ChkWebServerLanClick(TObject *Sender); // P1-6: LAN exposure opt-in
     // DFM-referenced handlers must stay in __published so VCL streaming can resolve them by name.
     void __fastcall EditPmrBindAddressChange(TObject *Sender);
     void __fastcall EditPmrBindAddressEnter(TObject *Sender);

@@ -338,6 +338,53 @@ void SaveWebServerEnabled(bool enabled)
 	}
 }
 
+// P1-6: where the tablet server binds. Loopback is the default; a LAN-reachable
+// report server must be something the user asked for, not a side effect of
+// turning the viewer on. Anything other than 127.0.0.1 additionally requires
+// AllowRemote, which the server enforces itself at bind() time.
+String ReadWebServerBindAddress()
+{
+	TIniFile* settings = new TIniFile(SettingsFilePath());
+	try {
+		String value = settings->ReadString("WebServer", "BindAddress", "127.0.0.1").Trim();
+		if (value.IsEmpty())
+			value = "127.0.0.1";
+		return value;
+	} __finally {
+		delete settings;
+	}
+}
+
+void SaveWebServerBindAddress(const String& address)
+{
+	TIniFile* settings = new TIniFile(SettingsFilePath());
+	try {
+		settings->WriteString("WebServer", "BindAddress", address.Trim());
+	} __finally {
+		delete settings;
+	}
+}
+
+bool ReadWebServerAllowRemote()
+{
+	TIniFile* settings = new TIniFile(SettingsFilePath());
+	try {
+		return settings->ReadInteger("WebServer", "AllowRemote", 0) == 1;
+	} __finally {
+		delete settings;
+	}
+}
+
+void SaveWebServerAllowRemote(bool allow)
+{
+	TIniFile* settings = new TIniFile(SettingsFilePath());
+	try {
+		settings->WriteInteger("WebServer", "AllowRemote", allow ? 1 : 0);
+	} __finally {
+		delete settings;
+	}
+}
+
 // Main window geometry: persisted as [Window] Left/Top/Width/Height so the app
 // reopens at its previous size and on the same monitor in multi-screen setups.
 void SaveWindowGeometry(TForm* form)
@@ -1142,14 +1189,8 @@ __fastcall TFormMotecSetup::TFormMotecSetup(TComponent* Owner)
 
 
 	// Tablet viewer: auto-start the embedded HTTP server when enabled in INI.
-	if (ReadWebServerEnabled()) {
-		const int webPort = ReadWebServerPort();
-		_tablet.setPort(webPort);
-		if (_tablet.startServer()) {
-			StatusBar1->SimpleText = "Tablet viewer active — http://" + getLocalLanIp()
-				+ ":" + IntToStr(_tablet.activePort());
-		}
-	}
+	if (ReadWebServerEnabled())
+		StartTabletServer();
 
 	if (LanguageCombo != NULL) {
 		LanguageCombo->Items->Clear();
@@ -4226,22 +4267,51 @@ void __fastcall TFormMotecSetup::publishToTabletServer(const ReportResult& resul
 void TFormMotecSetup::ApplyWebServerSettings()
 {
     _tablet.stopServer();
+    _tabletAccessUrl = "";
 
-    int port = ReadWebServerPort();
-    bool enabled = ReadWebServerEnabled();
-
-    if (enabled) {
-        _tablet.setPort(port);
-        // start() already shows an error message on failure
-        if (_tablet.startServer()) {
-            StatusBar1->SimpleText = "Tablet viewer active — http://" + getLocalLanIp()
-                    + ":" + IntToStr(_tablet.activePort());
-        } else {
-            StatusBar1->SimpleText = "";
-        }
-    } else {
+    if (!ReadWebServerEnabled()) {
         StatusBar1->SimpleText = "";
+        return;
     }
+
+    if (!StartTabletServer()) {
+        StatusBar1->SimpleText = String("Tablet viewer failed to start: ") + _tablet.lastError().c_str();
+    }
+}
+
+// Reads the [WebServer] INI block, configures the server (bind address, LAN opt-in,
+// session token) and starts it. Returns false on failure; _tablet.lastError() says why.
+// The token is generated once per app session and reused across restarts so an open
+// tablet page keeps working when the port changes.
+bool TFormMotecSetup::StartTabletServer()
+{
+    if (_tabletToken.IsEmpty()) {
+        std::string generated = TabletPublisher::generateToken();
+        if (generated.empty())
+            return false;   // CSPRNG unavailable — fail closed rather than serve unauthenticated
+        _tabletToken = generated.c_str();
+    }
+
+    const String bindAddress = ReadWebServerBindAddress();
+    const std::string bindAddressUtf8 = WideStringToUtf8(bindAddress);
+    const std::string tokenUtf8 = WideStringToUtf8(_tabletToken);
+    _tablet.setPort(ReadWebServerPort());
+    _tablet.setBindAddress(bindAddressUtf8);
+    _tablet.setAllowRemoteBind(ReadWebServerAllowRemote());
+    _tablet.setToken(tokenUtf8);
+
+    if (!_tablet.startServer()) {
+        _tabletAccessUrl = "";
+        return false;
+    }
+
+    // Loopback binds must not advertise the LAN address — that reads as "reachable
+    // from the tablet" when it is not.
+    const String host = (bindAddress == "127.0.0.1") ? bindAddress : getLocalLanIp();
+    _tabletAccessUrl = "http://" + host + ":" + IntToStr(_tablet.activePort())
+        + "/?token=" + _tabletToken;
+    StatusBar1->SimpleText = "Tablet viewer active — " + _tabletAccessUrl;
+    return true;
 }
 
 void __fastcall TFormMotecSetup::UpdateReportTabs(const ReportResult& result)

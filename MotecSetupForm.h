@@ -235,6 +235,14 @@ void __fastcall pushLiveStatusToTablet(const std::string& vehicleName,
     // Phase D3: live start/stop/restart the tablet web server from Settings dialog (no app restart).
     void ApplyWebServerSettings();
 
+    // P1-6: reads [WebServer] (port, bind address, LAN opt-in) and starts the server
+    // with the session token. Returns false on failure; _tablet.lastError() explains.
+    bool StartTabletServer();
+
+    // P1-6: the URL + token the user copies to the tablet, empty while the server
+    // is stopped. Read by the Settings dialog so both places show one value.
+    String TabletAccessUrl() const { return _tabletToken.IsEmpty() ? String() : _tabletAccessUrl; }
+
     struct TireTempData {
         double inner = 0.0;
         double middle = 0.0;
@@ -364,6 +372,8 @@ void __fastcall pushLiveStatusToTablet(const std::string& vehicleName,
 
     // --- Tablet Report Server (Phase B) ---
     TabletPublisher _tablet{8765};        // tablet report server state + payload publishing (default 8765, INI overrides)
+    String _tabletToken;                  // P1-6: per-session secret, generated on first start
+    String _tabletAccessUrl;              // P1-6: "http://host:port/?token=..." while running, empty otherwise
 
 };
 

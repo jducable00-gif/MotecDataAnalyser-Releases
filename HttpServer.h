@@ -2,7 +2,7 @@
 // HttpServer.h — Minimal embedded HTTP server for the Tablet Report Viewer.
 //
 // Phase B of docs/TABLET_REPORT_VIEWER_PLAN.md: a tiny Winsock GET-only server,
-// thread-per-request, that serves two endpoints on 0.0.0.0:<port>:
+// thread-per-request, that serves two endpoints on <bindAddress>:<port>:
 //   GET /            -> tablet page (placeholder until Phase C swaps in real HTML)
 //   GET /api/report  -> current JSON payload (always 200; starts as empty document)
 //
@@ -13,6 +13,10 @@
 //   thread calls setPayload() after every analysis completion (§B2/B5).
 // - stop() is idempotent and safe to call from any context; repeated start/stop
 //   cycles must not leak sockets or hang (Gate B requirement).
+// - Security (remediation P1-6): binds to 127.0.0.1 unless the caller explicitly
+//   opts into LAN exposure, and both routes answer 401 unless the request carries
+//   the per-session token. The server never generates the token itself — the
+//   caller owns it because it also has to render it into the UI.
 //---------------------------------------------------------------------------
 
 #ifndef HTTPSERVER_H
@@ -38,8 +42,12 @@ public:
     TabletReportServer& operator=(const TabletReportServer&) = delete;
 
     // Binds the listening socket and launches the accept-loop thread.
-    // Returns false when the port is already in use or Winsock init fails.
+    // Returns false when the port is already in use, Winsock init fails, or the
+    // bind address was refused (see setBindAddress). lastError() says which.
     bool start();
+
+    // Human-readable reason for the most recent start() failure. Empty on success.
+    const std::string& lastError() const { return lastError_; }
 
     // Stops accepting, closes open connections, joins all threads. Idempotent:
     // a second call (or a call before any successful start) returns immediately.
@@ -50,6 +58,24 @@ public:
 
     // Updates the configured port. Only meaningful while stopped (start() binds it).
     void setPort(int newPort) { if (!isRunning()) port_ = newPort; }
+
+    // Where to bind. Defaults to loopback: a LAN-reachable report server is an
+    // explicit opt-in, never a side effect of enabling the viewer. Only meaningful
+    // while stopped. An empty address means INADDR_ANY and is refused unless
+    // allowRemoteBind() has been set — start() then returns false rather than
+    // silently opening the machine.
+    void setBindAddress(const std::string& address) { if (!isRunning()) bindAddress_ = address; }
+    const std::string& bindAddress() const { return bindAddress_; }
+
+    // Per-session shared secret. Both routes answer 401 until the request carries
+    // it (as ?token= or an X-Report-Token header). Empty (the default) means no
+    // route is reachable at all, so forgetting to set it fails closed.
+    void setToken(const std::string& token) { if (!isRunning()) token_ = token; }
+    const std::string& token() const { return token_; }
+
+    // Explicit opt-in required before a non-loopback bind address is accepted.
+    void setAllowRemoteBind(bool allow) { if (!isRunning()) allowRemoteBind_ = allow; }
+    bool allowRemoteBind() const { return allowRemoteBind_; }
 
     // Atomically replaces the served payload and bumps the monotonically
     // increasing version stamp that polling tablets compare against (§B5).
@@ -64,6 +90,9 @@ private:
     static void handleConnectionInner(SOCKET clientSock, TabletReportServer* self);  // actual request handling
 
     int port_;
+    std::string bindAddress_ = "127.0.0.1";   // loopback by default (P1-6)
+    std::string token_;                       // per-session secret; empty = serve nothing
+    bool allowRemoteBind_ = false;            // explicit opt-in for a non-loopback bind
     SOCKET listenSocket_ = INVALID_SOCKET;
     std::thread acceptThread_;
     std::atomic<bool> running_{false};
@@ -73,6 +102,7 @@ private:
     // in the accept loop so the vector stays bounded (it does NOT grow forever).
     std::vector<std::future<void>> handlerTasks_; // track handlers for graceful join
     std::mutex threadsMutex_;                // guards handlerTasks_
+    std::string lastError_;                  // set by start() on failure only (UI thread)
 
     mutable std::mutex payloadMutex_;      // guards payload_, version_ (read by handlers)
     std::string payload_;                  // current JSON document, empty doc at startup

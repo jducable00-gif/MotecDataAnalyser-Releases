@@ -128,6 +128,19 @@ var lastVersion = -1;
 var liveBanner=document.getElementById("liveBanner");
 var POLL_MS = 3000;
 
+/* P1-6: the server requires a per-session token. It arrives in the page URL
+   (?token=...), is kept in sessionStorage so a reload keeps working, and is
+   forwarded to the poll endpoint so it only has to be typed once. */
+var TOKEN=(function(){
+  var m=location.search.match(/[?&]token=([^&]+)/);
+  if(m){var t=decodeURIComponent(m[1]);try{sessionStorage.setItem("mdaToken",t)}catch(e){}return t}
+  try{return sessionStorage.getItem("mdaToken")||""}catch(e){return ""}
+})();
+function authFailed(){
+  var el=document.getElementById("lastUpdated");
+  if(el)el.textContent="unauthorised — reopen the link with ?token=…";
+}
+
 /* ---------- helpers ---------- */
 function esc(s){return s.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;")}
 
@@ -624,8 +637,12 @@ function render(data){
 }
 
 function poll(){
-  fetch("/api/report?t=" + Date.now()).then(function(r){return r.json()}).then(function(d){
-    if(!d.version)return;
+  if(!TOKEN){authFailed();return}
+  fetch("/api/report?t=" + Date.now() + "&token=" + encodeURIComponent(TOKEN),
+        {headers:{"X-Report-Token":TOKEN}})
+  .then(function(r){if(r.status===401){authFailed();return null}return r.json()})
+  .then(function(d){
+    if(!d||!d.version)return;
     if(d.version===lastVersion)return; // no change — skip re-render.
     lastVersion=d.version;render(d);
     var now=new Date();document.getElementById("lastUpdated").textContent=now.toLocaleTimeString();

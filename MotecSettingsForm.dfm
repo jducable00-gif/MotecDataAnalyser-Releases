@@ -578,7 +578,7 @@ object FormMotecSettings: TFormMotecSettings
         Left = 16
         Top = 16
         Width = 552
-        Height = 140
+        Height = 196
         Caption = 'Local Web Server'
         TabOrder = 0
         object LblWebUrl: TLabel
@@ -597,14 +597,15 @@ object FormMotecSettings: TFormMotecSettings
         end
         object LblWebHint: TLabel
           Left = 16
-          Top = 92
-          Width = 480
-          Height = 32
+          Top = 148
+          Width = 520
+          Height = 44
           AutoSize = False
           Caption = 
             '(When enabled, a local web server runs so connected tablets can ' +
-            'view analysis results automatically.\r\nNote: Windows Firewall w' +
-            'ill prompt once on first start to allow inbound connections on t' +
+            'view analysis results automatically.\r\nThe server listens on 127' +
+            '.0.0.1 only and needs the token shown in the URL. Windows Firewa' +
+            'll will prompt once on first start to allow inbound connections on t' +
             'he configured port.)'
         end
         object ChkWebServerEnabled: TCheckBox
@@ -624,6 +625,22 @@ object FormMotecSettings: TFormMotecSettings
           TabOrder = 1
           Text = '8765'
           OnChange = EditWebPortChange
+        end
+        object ChkWebServerLan: TCheckBox
+          Left = 16
+          Top = 96
+          Width = 520
+          Height = 17
+          Caption = 'Allow other devices on my network to open the report (binds all interfaces)'
+          TabOrder = 2
+          OnClick = ChkWebServerLanClick
+        end
+        object LblWebToken: TLabel
+          Left = 16
+          Top = 124
+          Width = 520
+          Height = 15
+          Caption = 'Access URL:'
         end
       end
     end
