@@ -214,7 +214,12 @@ enum ChannelDispatch {
     CH_ODOMETER_KM
 };
 
-static ChannelDispatch dispatchForChannel(const std::string& key, ChannelProfile profile) {
+// Purely name -> slot. The profile has already been applied by
+// resolveChannelKey() (RuleConfig alias tables are profile-aware), so by the
+// time a key reaches here it is profile-independent; taking a ChannelProfile
+// here used to advertise per-profile routing this function never did
+// (REMEDIATION_PLAN P1-13).
+static ChannelDispatch dispatchForChannel(const std::string& key) {
     // Check standard raw channel names first (Motec LD / EVO / AMS2 native names).
     static const std::unordered_map<std::string, ChannelDispatch> dispatchMap = {
         {"STEERANGLE", CH_STEERANGLE},
@@ -475,7 +480,7 @@ bool parseMotecLd(const std::string& path,
     std::vector<double> colOffset(columns.size(), 0.0);
     for (size_t i = 0; i < columns.size(); ++i) {
         const std::string key = resolveChannelKey(columns[i].name, profile);
-        colDispatch[i] = dispatchForChannel(key, profile);
+        colDispatch[i] = dispatchForChannel(key);
         conversionForChannel(key, columns[i].unit, colFactor[i], colOffset[i]);
     }
 
