@@ -119,7 +119,7 @@ __published:
     TLabel *LblWebPort;
     TEdit *EditWebPort;
     TCheckBox *ChkWebServerLan;
-    TLabel *LblWebToken;
+    TLabel *LblWebUrlCaption;
     TLabel *LblWebHint;
     TLabel *LblWebScope;
 

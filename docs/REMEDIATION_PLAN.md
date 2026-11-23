@@ -344,10 +344,15 @@ is honoured or removed; the mapping contract validates usefully.
   [`TabletReportPage.h`](../TabletReportPage.h) uses `textContent` for bodies and `esc()` for
   the two dynamic banner strings). **The finding is exposure/auth, not injection.**
 - **Fix:** add an INI setting for the bind address defaulting to `127.0.0.1`, with an
-  explicit opt-in for LAN exposure, and require a per-session token (generated at startup,
-  shown in the UI next to the URL) on both routes. Return `401` without the token.
-- **Test:** extend `scripts/test_tablet_server.cpp` — assert `401` without the token, `200`
-  with it, and that a non-loopback bind is refused unless the opt-in is set.
+  explicit opt-in for LAN exposure. *(Implemented.)*
+- **Token: implemented, then removed by product decision.** A persistent 32-hex token was
+  shipped, but the viewer is read-only, is only ever used on a trusted home LAN, and a tablet
+  cannot copy-paste a long token URL. The token was therefore deleted from the server, the
+  publisher, the UI and the page; the **bind address is now the only gate**, and the settings
+  dialog plus the status bar state in red that anyone on the network can read the reports.
+- **Test:** `scripts/test_tablet_server.cpp` asserts `200` with no credentials, that a stray
+  `token` query parameter is ignored, and that a non-loopback bind is refused unless the
+  opt-in is set.
 
 ### P1-7 — `canCategorizeSetting()` is true only for `EvoM1`
 

@@ -1,6 +1,5 @@
 #pragma once
 // TabletReportServer lifecycle + payload publishing, extracted from MotecSetupForm.cpp so it can be unit-tested without VCL.
-
 #include <string>
 #include "HttpServer.h"
 #include "MotecSetupAnalyzer.h"   // LapStats, ReportResult (via LapReportGenerator)
@@ -16,17 +15,10 @@ public:
     bool startServer();                // TabletReportServer::start shows its own error dialog on failure
     std::string lastError() const;     // why the last startServer() failed
 
-    // P1-6: the server binds loopback and demands a token unless the caller says
-    // otherwise. The publisher owns the token because it must also be rendered
-    // into the URL the user copies to the tablet.
+    // The server binds loopback and refuses a wider bind unless the caller says
+    // otherwise. There is no authentication: the bind address is the only gate.
     void setBindAddress(const std::string& address);
     void setAllowRemoteBind(bool allow);
-    void setToken(const std::string& token);
-    std::string token() const;
-
-    // 32 hex chars from the OS CSPRNG. Called once, when [WebServer] Token is
-    // still empty; the caller stores the result so it is reused from then on.
-    static std::string generateToken();
 
     // Live status frame: car/track/lap meta only, no report sections.
     void publishLiveStatus(const std::string& vehicleNameUtf8,
@@ -38,5 +30,4 @@ public:
 private:
     TabletReportServer server_;
     int version_ = 1;                  // incremented per publish, sent as "version" so tablets can ignore stale frames
-    std::string token_;                // mirror of server_'s token (server_ only accepts writes while stopped)
 };

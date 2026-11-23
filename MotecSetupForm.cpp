@@ -398,39 +398,6 @@ void SaveWebServerAllowRemote(bool allow)
 	}
 }
 
-// P1-6 follow-up: the access token is persisted so a tablet bookmark survives
-// restarting the app. Only a 32-character hex string is accepted back — a
-// hand-mangled INI value must fall through to a fresh token rather than lock
-// every client out with a secret nobody knows.
-String ReadWebServerToken()
-{
-	TIniFile* settings = new TIniFile(SettingsFilePath());
-	try {
-		String value = settings->ReadString("WebServer", "Token", "").Trim();
-		if (value.Length() != 32)
-			return String();
-		for (int i = 1; i <= value.Length(); ++i) {
-			const wchar_t c = value[i];
-			const bool hex = (c >= L'0' && c <= L'9') || (c >= L'a' && c <= L'f') || (c >= L'A' && c <= L'F');
-			if (!hex)
-				return String();
-		}
-		return value.LowerCase();
-	} __finally {
-		delete settings;
-	}
-}
-
-void SaveWebServerToken(const String& token)
-{
-	TIniFile* settings = new TIniFile(SettingsFilePath());
-	try {
-		settings->WriteString("WebServer", "Token", token);
-	} __finally {
-		delete settings;
-	}
-}
-
 // Main window geometry: persisted as [Window] Left/Top/Width/Height so the app
 // reopens at its previous size and on the same monitor in multi-screen setups.
 void SaveWindowGeometry(TForm* form)
@@ -490,24 +457,48 @@ void RestoreWindowGeometry(TForm* form)
 	}
 }
 
-// Best-effort primary LAN IPv4 address for the status-bar URL (B4).
-static String getLocalLanIp()
+// Best-effort primary LAN IPv4 address, shared by the status-bar URL here and by
+// the Settings dialog (which declares it extern). Iterates ALL addresses the host
+// entry reports (gethostbyname returns them in adapter order) and picks the first
+// that looks like a real private-LAN address, skipping loopback (127.x) and
+// APIPA/link-local (169.254.x, assigned to disconnected adapters). Reading
+// h_addr_list[0] alone used to yield "localhost" whenever the first entry happened
+// to be loopback, so the status bar disagreed with the dialog.
+String GetLocalLanIp()
 {
+	WSADATA wsa;
+	const bool started = (::WSAStartup(MAKEWORD(2, 2), &wsa) == 0);
+
 	char namebuf[256];
-	if (::gethostname(namebuf, sizeof(namebuf)) != 0)
-		return L"localhost";
+	struct hostent* he = NULL;
+	String result = L"";   // empty until a usable candidate is found
 
-	struct hostent* he = ::gethostbyname(namebuf);
-	if (he == NULL || he->h_addr_list[0] == NULL)
-		return L"localhost";
+	if (started && ::gethostname(namebuf, sizeof(namebuf)) == 0)
+		he = ::gethostbyname(namebuf);
 
-	char buf[INET_ADDRSTRLEN];
-	const struct in_addr addr = *(reinterpret_cast<const struct in_addr*>(he->h_addr_list[0]));
-	// Windows WinSock inet_ntop() returns PCSTR (NULL on failure), unlike POSIX int.
-	if (::inet_ntop(AF_INET, &addr, buf, sizeof(buf)) != NULL && strcmp(buf, "127.0.0.1") != 0)
-		return String(buf);
+	for (int i = 0; he != NULL && he->h_addr_list[i] != NULL; ++i) {
+		const struct in_addr& addr = *reinterpret_cast<const struct in_addr*>(he->h_addr_list[i]);
+		const unsigned char* b = reinterpret_cast<const unsigned char*>(&addr);
+		if (b[0] == 127 || b[0] == 169)
+			continue;
 
-	return L"localhost";
+		// Prefer private LAN ranges: 10.x, 172.16-31.x, 192.168.x
+		const bool isPrivate =
+			(b[0] == 10) ||
+			(b[0] == 172 && b[1] >= 16 && b[1] <= 31) ||
+			(b[0] == 192 && b[1] == 168);
+
+		char buf[INET_ADDRSTRLEN];
+		// Windows WinSock inet_ntop() returns PCSTR (NULL on failure), unlike POSIX int.
+		if (::inet_ntop(AF_INET, &addr, buf, sizeof(buf)) != NULL) {
+			result = String(buf);
+			if (isPrivate) break;   // best candidate found — stop scanning
+		}
+	}
+
+	if (started)
+		::WSACleanup();
+	return result.Length() ? result : String(L"localhost");
 }
 
 // PMR UDP bind address: persisted as [PMR] BindAddress. Empty string = INADDR_ANY (all interfaces).
@@ -4327,30 +4318,15 @@ void TFormMotecSetup::ApplyWebServerSettings()
     }
 }
 
-// Reads the [WebServer] INI block, configures the server (bind address, LAN opt-in,
-// session token) and starts it. Returns false on failure; _tablet.lastError() says why.
-// The token comes from [WebServer] Token and is generated (then stored) on first use,
-// so a bookmarked tablet URL survives a port change, an app restart and a reboot.
+// Reads the [WebServer] INI block, configures the server (bind address, LAN opt-in)
+// and starts it. Returns false on failure; _tablet.lastError() says why.
 bool TFormMotecSetup::StartTabletServer()
 {
-    if (_tabletToken.IsEmpty()) {
-        _tabletToken = ReadWebServerToken();
-        if (_tabletToken.IsEmpty()) {
-            std::string generated = TabletPublisher::generateToken();
-            if (generated.empty())
-            	return false;   // CSPRNG unavailable — fail closed rather than serve unauthenticated
-            _tabletToken = generated.c_str();
-            SaveWebServerToken(_tabletToken);
-        }
-    }
-
     const String bindAddress = ReadWebServerBindAddress();
     const std::string bindAddressUtf8 = WideStringToUtf8(bindAddress);
-    const std::string tokenUtf8 = WideStringToUtf8(_tabletToken);
     _tablet.setPort(ReadWebServerPort());
     _tablet.setBindAddress(bindAddressUtf8);
     _tablet.setAllowRemoteBind(ReadWebServerAllowRemote());
-    _tablet.setToken(tokenUtf8);
 
     if (!_tablet.startServer()) {
         _tabletAccessUrl = "";
@@ -4360,9 +4336,8 @@ bool TFormMotecSetup::StartTabletServer()
     // Loopback binds must not advertise the LAN address — that reads as "reachable
     // from the tablet" when it is not.
     const bool lanBound = (bindAddress != "127.0.0.1");
-    const String host = lanBound ? getLocalLanIp() : bindAddress;
-    _tabletAccessUrl = "http://" + host + ":" + IntToStr(_tablet.activePort())
-        + "/?token=" + _tabletToken;
+    const String host = lanBound ? GetLocalLanIp() : bindAddress;
+    _tabletAccessUrl = "http://" + host + ":" + IntToStr(_tablet.activePort());
     const String scope = lanBound
         ? liveMessage("Tablet viewer active (reachable from your network) - ",
                       L"Visionneuse tablette active (accessible depuis votre réseau) - ")

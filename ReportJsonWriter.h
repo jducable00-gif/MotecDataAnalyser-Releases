@@ -1,5 +1,5 @@
 //---------------------------------------------------------------------------
-// ReportJsonWriter.h - Phase A (Tablet Report Viewer plan, docs/TABLET_REPORT_VIEWER_PLAN.md §3).
+// ReportJsonWriter.h - JSON dumper for the tablet payload (agents.md section 8).
 // Header-only JSON dumper for the tablet payload. No VCL: pure std::string I/O so it can be
 // unit-tested standalone and later consumed by HttpServer.cpp without pulling GUI deps in.
 // UTF-8 safe: multi-byte sequences pass through untouched; only '"', '\' and control chars

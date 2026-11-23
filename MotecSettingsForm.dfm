@@ -581,11 +581,19 @@ object FormMotecSettings: TFormMotecSettings
         Height = 292
         Caption = 'Local Web Server'
         TabOrder = 0
-        object LblWebUrl: TLabel
-          Left = 384
-          Top = 35
-          Width = 44
+        object LblWebUrlCaption: TLabel
+          Left = 16
+          Top = 124
+          Width = 110
           Height = 15
+          Caption = 'Tablet address:'
+        end
+        object LblWebUrl: TLabel
+          Left = 130
+          Top = 124
+          Width = 406
+          Height = 18
+          AutoSize = False
           Caption = 'http://...'
         end
         object LblWebPort: TLabel
@@ -597,15 +605,14 @@ object FormMotecSettings: TFormMotecSettings
         end
         object LblWebHint: TLabel
           Left = 16
-          Top = 190
+          Top = 186
           Width = 520
           Height = 92
           AutoSize = False
           WordWrap = True
           Caption = 
             '(When enabled, a local web server lets connected tablets view the ' +
-            'analysis results.\r\nThe link carries an access token: anyone who has it can read your ' +
-            'reports.\r\nWindows Firewall prompts once on first start for this port.)'
+            'analysis results.\r\nType the address above into the tablet browser.\r\nWindows Firewall prompts once on first start for this port.)'
         end
         object ChkWebServerEnabled: TCheckBox
           Left = 16
@@ -634,18 +641,9 @@ object FormMotecSettings: TFormMotecSettings
           TabOrder = 2
           OnClick = ChkWebServerLanClick
         end
-        object LblWebToken: TLabel
-          Left = 16
-          Top = 124
-          Width = 520
-          Height = 30
-          AutoSize = False
-          WordWrap = True
-          Caption = 'Access URL:'
-        end
         object LblWebScope: TLabel
           Left = 16
-          Top = 158
+          Top = 152
           Width = 520
           Height = 30
           AutoSize = False

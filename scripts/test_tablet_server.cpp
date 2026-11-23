@@ -5,8 +5,8 @@
 //   2) GET /api/report initially returns the empty document JSON
 //   3) After setPayload(), GET /api/report returns exact payload
 //   4) stop() is idempotent and clean
-//   5) P1-6: both routes answer 401 without the session token, 200 with it, and
-//      a non-loopback bind is refused unless the LAN opt-in is set.
+//   5) The routes are open (no authentication), but a non-loopback bind is still
+//      refused unless the LAN opt-in is set.
 //---------------------------------------------------------------------------
 
 #include <winsock2.h>
@@ -32,8 +32,7 @@ static int g_failures = 0;
 } while(0)
 
 // Simple HTTP GET helper — connects to 127.0.0.1:<port>, sends request, reads full response.
-// `token` is sent as both a query parameter and the X-Report-Token header when non-null.
-static std::string httpGet(const char* path, int port, const char* token = nullptr) {
+static std::string httpGet(const char* path, int port) {
     WSADATA wsa; WSAStartup(MAKEWORD(2,2), &wsa);
     SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
     if (s == INVALID_SOCKET) return "";
@@ -45,13 +44,8 @@ static std::string httpGet(const char* path, int port, const char* token = nullp
 
     if (connect(s, (sockaddr*)&addr, sizeof(addr)) != 0) { closesocket(s); WSACleanup(); return ""; }
 
-    std::string req = std::string("GET ") + path;
-    if (token && *token)
-        req += std::string(std::string(path).find('?') == std::string::npos ? "?" : "&") + "token=" + token;
-    req += " HTTP/1.1\r\nHost: localhost\r\n";
-    if (token && *token)
-        req += std::string("X-Report-Token: ") + token + "\r\n";
-    req += "Connection: close\r\n\r\n";
+    std::string req = std::string("GET ") + path +
+        " HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n";
     send(s, req.c_str(), (int)req.size(), 0);
 
     // Read until connection closes (server sends Connection:close).
@@ -66,7 +60,7 @@ static std::string httpGet(const char* path, int port, const char* token = nullp
     return resp;
 }
 
-// Status code from a raw response ("HTTP/1.1 401 Unauthorized" -> 401). 0 if absent.
+// Status code from a raw response ("HTTP/1.1 200 OK" -> 200). 0 if absent.
 static int httpStatus(const std::string& raw) {
     if (raw.compare(0, 5, "HTTP/") != 0) return 0;
     size_t sp = raw.find(' ');
@@ -92,11 +86,9 @@ int main() {
     printf("=== Gate C: TabletReportServer functional test ===\n\n");
 
     const int PORT = 18765; // unlikely to clash with anything real.
-    const char* TOKEN = "0123456789abcdef0123456789abcdef";   // P1-6: per-session secret
 
     // --- Start server (no payload set yet) ---
     TabletReportServer srv(PORT);
-        srv.setToken(TOKEN);
     bool started = srv.start();
     CHECK(started, "server start() returns true on test port");
     if (!started) { printf("Cannot continue without a running server.\n"); return 1; }
@@ -104,25 +96,23 @@ int main() {
     // Small delay to let the accept loop thread spin up.
     Sleep(200);
 
-        // --- Test 0 (P1-6): no token -> 401 on both routes ---
+    // --- Test 0: the routes are open — there is no access token any more ---
     std::string resp = httpGet("/api/report", PORT);
-        CHECK(httpStatus(resp) == 401, "GET /api/report without a token returns 401");
-        resp = httpGet("/", PORT);
-        CHECK(httpStatus(resp) == 401, "GET / without a token returns 401");
-        resp = httpGet("/api/report?token=deadbeefdeadbeefdeadbeefdeadbeef", PORT);
-        CHECK(httpStatus(resp) == 401, "GET /api/report with a wrong token returns 401");
-        resp = httpGet("/api/report", PORT, TOKEN);
-        CHECK(httpStatus(resp) == 200, "GET /api/report with the token returns 200");
+    CHECK(httpStatus(resp) == 200, "GET /api/report with no credentials returns 200");
+    resp = httpGet("/", PORT);
+    CHECK(httpStatus(resp) == 200, "GET / with no credentials returns 200");
+    resp = httpGet("/api/report?token=deadbeef", PORT);
+    CHECK(httpStatus(resp) == 200, "a stray token query parameter is simply ignored");
 
-        // --- Test 1: GET /api/report with no payload → empty document JSON ---
-        resp = httpGet("/api/report", PORT, TOKEN);
+    // --- Test 1: GET /api/report with no payload -> empty document JSON ---
+    resp = httpGet("/api/report", PORT);
     CHECK(!resp.empty(), "GET /api/report returns a response");
     std::string body = httpBody(resp);
     const char* expectedEmpty[] = { "\"version\":0", "\"hasData\":false", "\"sections\":{}" };
     CHECK(containsAll(body, expectedEmpty, 3), "empty document has version:0, hasData:false, sections:{}");
 
     // --- Test 2: GET / returns HTML with key structural markers ---
-        resp = httpGet("/", PORT, TOKEN);
+        resp = httpGet("/", PORT);
     CHECK(!resp.empty(), "GET / returns a response");
     body = httpBody(resp);
     const char* htmlMarkers[] = {
@@ -144,15 +134,14 @@ int main() {
                            "\"brakeTempAvg\":[350.0,345.0,340.0,338.0],\"brakeTempMax\":[420.0,415.0,410.0,405.0]}}";
     srv.setPayload(testJson);
 
-    resp = httpGet("/api/report", PORT, TOKEN);
+    resp = httpGet("/api/report", PORT);
     body = httpBody(resp);
     CHECK(body.find("\"version\":42") != std::string::npos, "payload version 42 present after setPayload");
     CHECK(body.find("Test Car") != std::string::npos, "carName 'Test Car' in payload response");
     CHECK(body.find("tyreTempsAvg") != std::string::npos, "tyreTempsAvg key in payload response");
 
-    // --- Test 3b (P1-6): default bind is loopback, and a remote bind needs the opt-in ---
+    // --- Test 3b: default bind is loopback, and a remote bind needs the opt-in ---
     TabletReportServer anySrv(PORT + 1);
-    anySrv.setToken(TOKEN);
     anySrv.setBindAddress("0.0.0.0");
     CHECK(!anySrv.start(), "start() refuses INADDR_ANY without the LAN opt-in");
     CHECK(!anySrv.lastError().empty(), "refused bind reports a reason via lastError()");
@@ -162,19 +151,8 @@ int main() {
     if (anyStarted) anySrv.stop();
 
     TabletReportServer badSrv(PORT + 2);
-    badSrv.setToken(TOKEN);
     badSrv.setBindAddress("not-an-ip");
     CHECK(!badSrv.start(), "start() refuses a malformed bind address");
-
-    TabletReportServer noTok(PORT + 3);
-    noTok.start();   // no token configured at all
-    CHECK(noTok.isRunning(), "server runs with no token configured");
-    Sleep(100);
-    CHECK(httpStatus(httpGet("/api/report", PORT + 3)) == 401,
-          "a server with no token configured answers 401 (fails closed)");
-    CHECK(httpStatus(httpGet("/", PORT + 3)) == 401,
-          "a server with no token configured never serves the page either");
-    noTok.stop();
 
     // --- Test 4: stop() is idempotent (call twice) and clean ---
     srv.stop();
@@ -191,9 +169,9 @@ int main() {
     CHECK(restarted, "server can start again after stop (restart cycle)");
     if (restarted) {
         Sleep(100);
-        CHECK(httpStatus(httpGet("/api/report", PORT)) == 401,
-              "token still required after a restart");
-        resp = httpGet("/api/report", PORT, TOKEN);
+        CHECK(httpStatus(httpGet("/api/report", PORT)) == 200,
+              "the route still answers 200 after a restart");
+        resp = httpGet("/api/report", PORT);
         body = httpBody(resp);
         // After restart the payload is preserved in memory.
         CHECK(body.find("\"version\":42") != std::string::npos, "payload survives stop/start cycle");

@@ -1,6 +1,6 @@
 //---------------------------------------------------------------------------
 // HttpServer.cpp — Minimal embedded HTTP server for the Tablet Report Viewer.
-// Implementation of Phase B (docs/TABLET_REPORT_VIEWER_PLAN.md §B1/§B2).
+// Implementation of the tablet report server (agents.md section 8).
 //
 // Hand-rolled Winsock, GET-only, thread-per-request:
 //   - accept-loop on its own std::thread gated by running_
@@ -19,7 +19,7 @@
 #include "TabletReportPage.h"    // Phase C: self-contained tablet HTML page
 
 #include <cstdio>                // serverLog() diagnostics (fopen_s/fprintf)
-#include <cstring>               // strlen / _strnicmp for the header + query parsing
+#include <cstring>               // strrchr for the diagnostic log path
 #include <ctime>                 // timestamps in the diagnostic log
 
 #pragma comment(lib, "ws2_32")   // socket/accept/send — verify at link time
@@ -56,8 +56,7 @@ const char* TabletReportServer::kEmptyDocumentJson =
 
 namespace {
 
-// One-line placeholder page. Phase C6 replaces this with the real tablet HTML;
-// serving a stub here is explicitly allowed by Gate B.
+// Unused placeholder kept for reference; the real page comes from TabletReportPage.h.
 const char* kPlaceholderHtml =
     "<!DOCTYPE html>\n"
     "<html><head><meta charset=\"utf-8\">"
@@ -127,82 +126,9 @@ bool parseRequestLine(const std::string& line, std::string& method,
     return !method.empty() && !path.empty();
 }
 
-// Percent-decodes the few characters a hex token can ever need. Unrecognised
-// escapes are passed through verbatim rather than dropped, so a malformed value
-// simply fails the comparison instead of accidentally matching.
-std::string urlDecode(const std::string& in) {
-    std::string out;
-    out.reserve(in.size());
-    for (size_t i = 0; i < in.size(); ++i) {
-        if (in[i] == '%' && i + 2 < in.size()) {
-            auto hex = [](char c) -> int {
-                if (c >= '0' && c <= '9') return c - '0';
-                if (c >= 'a' && c <= 'f') return c - 'a' + 10;
-                if (c >= 'A' && c <= 'F') return c - 'A' + 10;
-                return -1;
-            };
-            int hi = hex(in[i + 1]), lo = hex(in[i + 2]);
-            if (hi >= 0 && lo >= 0) {
-                out += static_cast<char>(hi * 16 + lo);
-                i += 2;
-                continue;
-            }
-        }
-        out += (in[i] == '+') ? ' ' : in[i];
-    }
-    return out;
-}
-
-// Case-insensitive lookup of a query parameter ("token=abc&x=1" -> "abc").
-bool findQueryParam(const std::string& query, const char* name, std::string& out) {
-    const size_t nameLen = strlen(name);
-    size_t pos = 0;
-    while (pos <= query.size()) {
-        size_t amp = query.find('&', pos);
-        if (amp == std::string::npos) amp = query.size();
-        if (amp - pos > nameLen &&
-            _strnicmp(query.c_str() + pos, name, static_cast<int>(nameLen)) == 0 &&
-            query[pos + nameLen] == '=') {
-            out = urlDecode(query.substr(pos + nameLen + 1, amp - pos - nameLen - 1));
-            return true;
-        }
-        pos = amp + 1;
-    }
-    return false;
-}
-
-// Extracts the value of a named header from the raw request block.
-bool findHeader(const std::string& raw, const char* name, std::string& out) {
-    const size_t nameLen = strlen(name);
-    size_t pos = 0;
-    while ((pos = raw.find(name, pos)) != std::string::npos) {
-        // Must be the start of a line (CRLF) and be followed by ':' (modulo spaces).
-        bool lineStart = (pos >= 2 && raw[pos - 2] == '\r' && raw[pos - 1] == '\n') || pos == 0;
-        size_t colon = pos + nameLen;
-        while (colon < raw.size() && (raw[colon] == ' ' || raw[colon] == '\t')) ++colon;
-        if (lineStart && colon < raw.size() && raw[colon] == ':') {
-            size_t start = colon + 1;
-            while (start < raw.size() && (raw[start] == ' ' || raw[start] == '\t')) ++start;
-            size_t end = raw.find("\r\n", start);
-            if (end == std::string::npos) end = raw.size();
-            out = raw.substr(start, end - start);
-            return true;
-        }
-        pos += nameLen;
-    }
-    return false;
-}
-
-// Constant-time-ish comparison: never short-circuit on the first differing byte,
-// so the loop length does not leak how much of the guess was right.
-bool tokenMatches(const std::string& expected, const std::string& given) {
-    if (expected.empty()) return false;          // no token configured -> nothing is served
-    if (given.size() != expected.size()) return false;
-    unsigned char diff = 0;
-    for (size_t i = 0; i < expected.size(); ++i)
-        diff |= static_cast<unsigned char>(expected[i] ^ given[i]);
-    return diff == 0;
-}
+// Percent-decoding and query/header extraction were only ever used by the access
+// token, which the viewer no longer has. The query string is still split off in
+// parseRequestLine() so "/api/report?t=..." routes to the right handler.
 
 void closeSocket(SOCKET& sock) {
     if (sock != INVALID_SOCKET) {
@@ -277,16 +203,7 @@ void TabletReportServer::handleConnectionInner(SOCKET clientSock, TabletReportSe
         sendAll(clientSock, makeResponse("405 Method Not Allowed", "text/plain; charset=utf-8",
                                          "Method not allowed\r\n"));
     } else if (path == "/api/report" || path == "/" || path == "/index.html") {
-        // P1-6: the report is not public information. Both routes need the
-        // per-session token, which the page forwards to its own poll() so a
-        // human only ever has to type it once.
-        std::string given;
-        if (!findQueryParam(query, "token", given))
-            findHeader(raw, "X-Report-Token", given);
-        if (!tokenMatches(self->token_, given)) {
-            sendAll(clientSock, makeResponse("401 Unauthorized", "text/plain; charset=utf-8",
-                                             "Missing or invalid token\r\n"));
-        } else if (path == "/api/report") {
+        if (path == "/api/report") {
             std::string payload;
             {
                 std::lock_guard<std::mutex> lock(self->payloadMutex_);

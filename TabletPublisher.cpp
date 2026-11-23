@@ -1,6 +1,5 @@
 #include "TabletPublisher.h"
 #include <vector>
-#include <random>      // std::random_device (OS CSPRNG-backed) for the session token
 #include "LapReportGenerator.h"   // LapStats, ReportResult, getValidLaps
 #include "MotecSetupAnalyzer.h"    // buildAverageLapData (free function)
 #include "ReportJsonWriter.h"      // reportjson::
@@ -16,35 +15,6 @@ std::string TabletPublisher::lastError() const { return server_.lastError(); }
 
 void TabletPublisher::setBindAddress(const std::string& address) { server_.setBindAddress(address); }
 void TabletPublisher::setAllowRemoteBind(bool allow) { server_.setAllowRemoteBind(allow); }
-std::string TabletPublisher::token() const { return token_; }
-
-void TabletPublisher::setToken(const std::string& token)
-{
-    token_ = token;
-    server_.setToken(token);
-}
-
-// 32 hex chars from std::random_device, which the RTL backs with the OS CSPRNG.
-// A fresh value per app session is enough: the token's job is to stop a stranger
-// on the LAN from reading the report, not to survive a local attacker who can
-// already read the process memory.
-std::string TabletPublisher::generateToken()
-{
-    static const char kHex[] = "0123456789abcdef";
-    std::string out;
-    out.reserve(32);
-    try {
-        std::random_device rd;
-        for (int i = 0; i < 16; ++i) {
-            const unsigned int b = rd();
-            out += kHex[(b >> 4) & 0xF];
-            out += kHex[b & 0xF];
-        }
-    } catch (...) {
-        return std::string();   // caller must fail closed
-    }
-    return out;
-}
 
 // Live pit-exit status frame: car/track/lap appear as soon as "Leaving Pits" is shown.
 // Reuses the report version counter so polling tablets never re-render a stale payload.
