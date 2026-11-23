@@ -51,6 +51,50 @@ std::string ReadText(const std::vector<unsigned char>& data, size_t offset, size
     return result;
 }
 
+namespace {
+
+// P1-9: the .ldx Time attribute is microseconds - verified across the whole
+// sample corpus (Time="1.37550000000000000e+08" is 137.55 s, which matches the
+// first lap crossing of that session). Because the unit is only implied, a
+// document that ever changes it, or a Time= attribute that means something
+// else, must not silently become a lap boundary. The window below is what
+// turns "implausible" into "dropped".
+const double kMicrosecondsPerSecond = 1000000.0;
+const double kMaxSessionSeconds = 24.0 * 3600.0;   // no session runs longer
+const double kMinMarkerGapSeconds = 1.0;           // shorter than any race lap
+const double kMaxMarkerGapSeconds = 3600.0;        // a gap this wide is not a lap
+
+// Returns the value of attribute `name` inside the tag spanning [start, tagEnd],
+// or an empty string when the attribute is absent. The character preceding the
+// attribute must be whitespace so that e.g. "Name=" does not match "ClassName=".
+std::string readTagAttribute(const std::string& xml, size_t start, size_t tagEnd,
+                             const std::string& name)
+{
+    const std::string needle = name + "=\"";
+    size_t at = start;
+    while ((at = xml.find(needle, at)) != std::string::npos && at <= tagEnd) {
+        const bool nameStartsClean = (at == start) ||
+            xml[at - 1] == ' ' || xml[at - 1] == '\t' ||
+            xml[at - 1] == '\r' || xml[at - 1] == '\n';
+        if (nameStartsClean) {
+            const size_t valueStart = at + needle.size();
+            const size_t valueEnd = xml.find('"', valueStart);
+            if (valueEnd == std::string::npos || valueEnd > tagEnd)
+                return std::string();
+            return xml.substr(valueStart, valueEnd - valueStart);
+        }
+        at += needle.size();
+    }
+    return std::string();
+}
+
+bool isTagNameDelimiter(char c)
+{
+    return c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '>';
+}
+
+} // namespace
+
 std::vector<double> ReadBeaconMarkers(const std::string& inputFile)
 {
     // Companion XML is <stem>.ldx regardless of whether the input was .ld or .ldx.
@@ -73,16 +117,82 @@ std::vector<double> ReadBeaconMarkers(const std::string& inputFile)
         return markers;
 
     std::string xml((std::istreambuf_iterator<char>(ldx)), std::istreambuf_iterator<char>());
-    std::string::size_type position = 0;
-    while ((position = xml.find("Time=\"", position)) != std::string::npos)
+
+    // Extents of every <MarkerGroup Name="Beacons"> element. A marker counts as
+    // a beacon when its ClassName is BCN *or* when it sits inside one of these,
+    // so a MoTeC version that stops labelling the class still works.
+    std::vector<std::pair<size_t, size_t> > beaconGroups;
     {
-        position += 6;
-        char* end = NULL;
-        double marker = std::strtod(xml.c_str() + position, &end);
-        if (end != xml.c_str() + position)
-            markers.push_back(marker / 1000000.0);
+        size_t at = 0;
+        while ((at = xml.find("<MarkerGroup", at)) != std::string::npos) {
+            const size_t tagEnd = xml.find('>', at);
+            if (tagEnd == std::string::npos)
+                break;
+            const std::string group = readTagAttribute(xml, at, tagEnd, "Name");
+            const size_t close = xml.find("</MarkerGroup>", tagEnd);
+            const size_t extentEnd = (close == std::string::npos) ? xml.size() : close;
+            if (group == "Beacons")
+                beaconGroups.push_back(std::make_pair(at, extentEnd));
+            at = tagEnd + 1;
+        }
     }
-    return markers;
+
+    // Scan <Marker ...> elements only. Blindly matching every Time= attribute
+    // (the old behaviour) worked purely because Marker happened to be the only
+    // element carrying one, which is not a contract MoTeC publishes.
+    size_t position = 0;
+    while ((position = xml.find("<Marker", position)) != std::string::npos)
+    {
+        position += 7;
+        if (position < xml.size() && !isTagNameDelimiter(xml[position]))
+            continue;   // <MarkerGroup, <MarkerBlock, ...
+        const size_t tagEnd = xml.find('>', position);
+        if (tagEnd == std::string::npos)
+            break;
+        // A self-closing tag ends at "/>"; the '>' above is still the tag end.
+        const bool insideBeaconGroup =
+            std::any_of(beaconGroups.begin(), beaconGroups.end(),
+                        [position](const std::pair<size_t, size_t>& extent) {
+                            return position >= extent.first && position <= extent.second;
+                        });
+        const std::string className = readTagAttribute(xml, position, tagEnd, "ClassName");
+        const bool isBeacon = insideBeaconGroup || className == "BCN";
+        if (!isBeacon)
+            continue;
+
+        const std::string rawTime = readTagAttribute(xml, position, tagEnd, "Time");
+        position = tagEnd + 1;
+        if (rawTime.empty())
+            continue;
+
+        // The whole attribute must be a number; a trailing unit or stray text
+        // means we do not understand the document.
+        char* end = NULL;
+        const double raw = std::strtod(rawTime.c_str(), &end);
+        if (end != rawTime.c_str() + rawTime.size() || !std::isfinite(raw))
+            continue;
+
+        const double seconds = raw / kMicrosecondsPerSecond;
+        if (seconds < 0.0 || seconds > kMaxSessionSeconds)
+            continue;
+        markers.push_back(seconds);
+    }
+
+    // Sort before applying the gap test so a .ldx whose markers are not in
+    // document order is still handled, then drop markers whose spacing cannot
+    // be a lap.
+    std::sort(markers.begin(), markers.end());
+    std::vector<double> kept;
+    kept.reserve(markers.size());
+    for (size_t i = 0; i < markers.size(); ++i) {
+        if (!kept.empty()) {
+            const double gap = markers[i] - kept.back();
+            if (gap < kMinMarkerGapSeconds || gap > kMaxMarkerGapSeconds)
+                continue;
+        }
+        kept.push_back(markers[i]);
+    }
+    return kept;
 }
 
 // Reads a NUL-terminated text field from the LD header (fixed offsets).

@@ -35,4 +35,8 @@ bool DecodeMotecLd(const std::string& inputFile,
                    std::string& errorMessage,
                    ExportProgressCallback progressCallback = NULL);
 
+// Reads lap boundaries (seconds) from the companion .ldx marker file. Exposed
+// for regression tests; DecodeMotecLd calls it for every import.
+std::vector<double> ReadBeaconMarkers(const std::string& inputFile);
+
 #endif
