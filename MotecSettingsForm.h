@@ -150,6 +150,52 @@ __published:
     TEdit *EditAbsConfounderMin;
     TEdit *EditAbsConfounderBrakeMin;
 
+    // Corner Tab: [CornerSegmentation] thresholds (REMEDIATION_PLAN P1-11)
+    TTabSheet *TabCorner;
+    TGroupBox *GroupCorner;
+    TCheckBox *ChkCornerEnabled;
+    TLabel *LblCornerLatGMin;
+    TLabel *LblCornerLatGReleaseMin;
+    TLabel *LblCornerMinDuration;
+    TLabel *LblCornerMergeGap;
+    TLabel *LblCornerSmoothSec;
+    TLabel *LblCornerPeakProminence;
+    TLabel *LblCornerMatchTolerance;
+    TLabel *LblCornerMinSamples;
+    TLabel *LblCornerMinLapsReproduced;
+    TLabel *LblCornerMinLapsTable;
+    TLabel *LblBaselineMinCorners;
+    TLabel *LblBaselineMinLaps;
+    TLabel *LblCornerFlagSigma;
+    TLabel *LblCornerSteerUnstableMax;
+    TLabel *LblCornerHighLatGClass;
+    TLabel *LblCornerLowLatGClass;
+    TLabel *LblCornerBenefitCostRatio;
+    TLabel *LblCornerMaxRecsPerParam;
+    TLabel *LblCornerNetRecMin;
+    TLabel *LblCornerTier2Cap;
+    TLabel *LblCornerHint;
+    TEdit *EditCornerLatGMin;
+    TEdit *EditCornerLatGReleaseMin;
+    TEdit *EditCornerMinDuration;
+    TEdit *EditCornerMergeGap;
+    TEdit *EditCornerSmoothSec;
+    TEdit *EditCornerPeakProminence;
+    TEdit *EditCornerMatchTolerance;
+    TEdit *EditCornerMinSamples;
+    TEdit *EditCornerMinLapsReproduced;
+    TEdit *EditCornerMinLapsTable;
+    TEdit *EditBaselineMinCorners;
+    TEdit *EditBaselineMinLaps;
+    TEdit *EditCornerFlagSigma;
+    TEdit *EditCornerSteerUnstableMax;
+    TEdit *EditCornerHighLatGClass;
+    TEdit *EditCornerLowLatGClass;
+    TEdit *EditCornerBenefitCostRatio;
+    TEdit *EditCornerMaxRecsPerParam;
+    TEdit *EditCornerNetRecMin;
+    TEdit *EditCornerTier2Cap;
+
     // Buttons
     TButton *ButtonSave;
     TButton *ButtonCancel;

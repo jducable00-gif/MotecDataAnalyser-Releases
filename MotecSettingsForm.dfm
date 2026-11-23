@@ -823,6 +823,313 @@ object FormMotecSettings: TFormMotecSettings
         end
       end
     end
+    object TabCorner: TTabSheet
+      Caption = 'Corners'
+      object GroupCorner: TGroupBox
+        Left = 8
+        Top = 8
+        Width = 568
+        Height = 408
+        Caption = 'Corner Segmentation'
+        TabOrder = 0
+        object LblCornerTier2Cap: TLabel
+          Left = 16
+          Top = 376
+          Width = 140
+          Height = 15
+          Caption = 'Tier-2 confidence cap:'
+        end
+        object ChkCornerEnabled: TCheckBox
+          Left = 16
+          Top = 26
+          Width = 260
+          Height = 19
+          Caption = 'Enable corner segmentation'
+          TabOrder = 0
+        end
+        object LblCornerLatGMin: TLabel
+          Left = 16
+          Top = 56
+          Width = 120
+          Height = 15
+          Caption = 'Corner start |latG| (g):'
+        end
+        object LblCornerLatGReleaseMin: TLabel
+          Left = 16
+          Top = 88
+          Width = 140
+          Height = 15
+          Caption = 'Corner release |latG| (g):'
+        end
+        object LblCornerMinDuration: TLabel
+          Left = 16
+          Top = 120
+          Width = 130
+          Height = 15
+          Caption = 'Min corner duration (s):'
+        end
+        object LblCornerMergeGap: TLabel
+          Left = 16
+          Top = 152
+          Width = 100
+          Height = 15
+          Caption = 'Merge gap (s):'
+        end
+        object LblCornerSmoothSec: TLabel
+          Left = 16
+          Top = 184
+          Width = 130
+          Height = 15
+          Caption = 'LatG smoothing (s):'
+        end
+        object LblCornerPeakProminence: TLabel
+          Left = 16
+          Top = 216
+          Width = 125
+          Height = 15
+          Caption = 'Min peak prominence (g):'
+        end
+        object LblCornerMatchTolerance: TLabel
+          Left = 16
+          Top = 248
+          Width = 130
+          Height = 15
+          Caption = 'Apex match tol. (m):'
+        end
+        object LblCornerMinSamples: TLabel
+          Left = 16
+          Top = 280
+          Width = 120
+          Height = 15
+          Caption = 'Min samples/corner:'
+        end
+        object LblCornerMinLapsReproduced: TLabel
+          Left = 16
+          Top = 312
+          Width = 140
+          Height = 15
+          Caption = 'Min laps for a tendency:'
+        end
+        object LblCornerMinLapsTable: TLabel
+          Left = 16
+          Top = 344
+          Width = 130
+          Height = 15
+          Caption = 'Min laps to list corner:'
+        end
+        object LblBaselineMinCorners: TLabel
+          Left = 304
+          Top = 26
+          Width = 130
+          Height = 15
+          Caption = 'Min corners/baseline:'
+        end
+        object LblBaselineMinLaps: TLabel
+          Left = 304
+          Top = 58
+          Width = 120
+          Height = 15
+          Caption = 'Min laps/baseline:'
+        end
+        object LblCornerFlagSigma: TLabel
+          Left = 304
+          Top = 90
+          Width = 100
+          Height = 15
+          Caption = 'Flag sigma (MAD):'
+        end
+        object LblCornerSteerUnstableMax: TLabel
+          Left = 304
+          Top = 122
+          Width = 130
+          Height = 15
+          Caption = 'Max steer spread (deg):'
+        end
+        object LblCornerHighLatGClass: TLabel
+          Left = 304
+          Top = 154
+          Width = 125
+          Height = 15
+          Caption = 'High class |latG| min (g):'
+        end
+        object LblCornerLowLatGClass: TLabel
+          Left = 304
+          Top = 186
+          Width = 125
+          Height = 15
+          Caption = 'Low class |latG| max (g):'
+        end
+        object LblCornerBenefitCostRatio: TLabel
+          Left = 304
+          Top = 218
+          Width = 115
+          Height = 15
+          Caption = 'Min benefit/cost ratio:'
+        end
+        object LblCornerMaxRecsPerParam: TLabel
+          Left = 304
+          Top = 250
+          Width = 150
+          Height = 15
+          Caption = 'Max recs per parameter:'
+        end
+        object LblCornerNetRecMin: TLabel
+          Left = 304
+          Top = 282
+          Width = 135
+          Height = 15
+          Caption = 'Net recommendation min:'
+        end
+        object LblCornerHint: TLabel
+          Left = 304
+          Top = 314
+          Width = 250
+          Height = 48
+          Caption = 'Empty "Net recommendation min" = no setup recommendations are emitted. Restart is required after saving.'
+          WordWrap = True
+        end
+        object EditCornerLatGMin: TEdit
+          Left = 232
+          Top = 54
+          Width = 60
+          Height = 23
+          TabOrder = 1
+        end
+        object EditCornerLatGReleaseMin: TEdit
+          Left = 232
+          Top = 86
+          Width = 60
+          Height = 23
+          TabOrder = 2
+        end
+        object EditCornerMinDuration: TEdit
+          Left = 232
+          Top = 118
+          Width = 60
+          Height = 23
+          TabOrder = 3
+        end
+        object EditCornerMergeGap: TEdit
+          Left = 232
+          Top = 150
+          Width = 60
+          Height = 23
+          TabOrder = 4
+        end
+        object EditCornerSmoothSec: TEdit
+          Left = 232
+          Top = 182
+          Width = 60
+          Height = 23
+          TabOrder = 5
+        end
+        object EditCornerPeakProminence: TEdit
+          Left = 232
+          Top = 214
+          Width = 60
+          Height = 23
+          TabOrder = 6
+        end
+        object EditCornerMatchTolerance: TEdit
+          Left = 232
+          Top = 246
+          Width = 60
+          Height = 23
+          TabOrder = 7
+        end
+        object EditCornerMinSamples: TEdit
+          Left = 232
+          Top = 278
+          Width = 60
+          Height = 23
+          TabOrder = 8
+        end
+        object EditCornerMinLapsReproduced: TEdit
+          Left = 232
+          Top = 310
+          Width = 60
+          Height = 23
+          TabOrder = 9
+        end
+        object EditCornerMinLapsTable: TEdit
+          Left = 232
+          Top = 342
+          Width = 60
+          Height = 23
+          TabOrder = 10
+        end
+        object EditBaselineMinCorners: TEdit
+          Left = 504
+          Top = 24
+          Width = 60
+          Height = 23
+          TabOrder = 11
+        end
+        object EditBaselineMinLaps: TEdit
+          Left = 504
+          Top = 56
+          Width = 60
+          Height = 23
+          TabOrder = 12
+        end
+        object EditCornerFlagSigma: TEdit
+          Left = 504
+          Top = 88
+          Width = 60
+          Height = 23
+          TabOrder = 13
+        end
+        object EditCornerSteerUnstableMax: TEdit
+          Left = 504
+          Top = 120
+          Width = 60
+          Height = 23
+          TabOrder = 14
+        end
+        object EditCornerHighLatGClass: TEdit
+          Left = 504
+          Top = 152
+          Width = 60
+          Height = 23
+          TabOrder = 15
+        end
+        object EditCornerLowLatGClass: TEdit
+          Left = 504
+          Top = 184
+          Width = 60
+          Height = 23
+          TabOrder = 16
+        end
+        object EditCornerBenefitCostRatio: TEdit
+          Left = 504
+          Top = 216
+          Width = 60
+          Height = 23
+          TabOrder = 17
+        end
+        object EditCornerMaxRecsPerParam: TEdit
+          Left = 504
+          Top = 248
+          Width = 60
+          Height = 23
+          TabOrder = 18
+        end
+        object EditCornerNetRecMin: TEdit
+          Left = 504
+          Top = 280
+          Width = 60
+          Height = 23
+          TabOrder = 19
+        end
+        object EditCornerTier2Cap: TEdit
+          Left = 232
+          Top = 374
+          Width = 60
+          Height = 23
+          TabOrder = 20
+        end
+      end
+    end
   end
   object ButtonSave: TButton
     Left = 384

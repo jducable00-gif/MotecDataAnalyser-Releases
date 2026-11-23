@@ -149,6 +149,32 @@ void TFormMotecSettings::LoadFromThresholds()
     EditAbsConfounderMin->Text = FloatToStr(g_thresholds.absConfounderMinPct);
     EditAbsConfounderBrakeMin->Text = FloatToStr(g_thresholds.absConfounderBrakeMinPct);
 
+    // Corner segmentation (Stage 2a)
+    ChkCornerEnabled->Checked = g_thresholds.cornerEnabled;
+    EditCornerLatGMin->Text           = FloatToStr(g_thresholds.cornerLatGMin);
+    EditCornerLatGReleaseMin->Text    = FloatToStr(g_thresholds.cornerLatGReleaseMin);
+    EditCornerMinDuration->Text       = FloatToStr(g_thresholds.cornerMinDurationSec);
+    EditCornerMergeGap->Text          = FloatToStr(g_thresholds.cornerMergeGapSec);
+    EditCornerSmoothSec->Text         = FloatToStr(g_thresholds.cornerSmoothSec);
+    EditCornerPeakProminence->Text    = FloatToStr(g_thresholds.cornerPeakProminenceMin);
+    EditCornerMatchTolerance->Text    = FloatToStr(g_thresholds.cornerMatchToleranceM);
+    EditCornerTier2Cap->Text          = FloatToStr(g_thresholds.cornerTier2ConfidenceCap);
+    EditCornerMinSamples->Text        = IntToStr(g_thresholds.cornerMinSamples);
+    EditCornerMinLapsReproduced->Text = IntToStr(g_thresholds.cornerMinLapsReproduced);
+    EditCornerMinLapsTable->Text      = IntToStr(g_thresholds.cornerMinLapsForTable);
+    EditBaselineMinCorners->Text      = IntToStr(g_thresholds.baselineMinCorners);
+    EditBaselineMinLaps->Text         = IntToStr(g_thresholds.baselineMinLaps);
+    EditCornerFlagSigma->Text         = FloatToStr(g_thresholds.flagSigma);
+    EditCornerSteerUnstableMax->Text  = FloatToStr(g_thresholds.steerUnstableMax);
+    EditCornerHighLatGClass->Text     = FloatToStr(g_thresholds.cornerHighLatGClassMin);
+    EditCornerLowLatGClass->Text      = FloatToStr(g_thresholds.cornerLowLatGClassMax);
+    EditCornerBenefitCostRatio->Text  = FloatToStr(g_thresholds.benefitCostRatioMin);
+    EditCornerMaxRecsPerParam->Text   = IntToStr(g_thresholds.maxRecommendationsPerParam);
+    // An unset net-recommendation threshold must show as empty, never as "0":
+    // 0.0 is a real value that switches recommendations on (spec 11).
+    EditCornerNetRecMin->Text = g_thresholds.netRecommendationMinPresent
+        ? FloatToStr(g_thresholds.netRecommendationMin) : "";
+
     // PMR UDP network settings (from INI, not g_thresholds).
     // Empty stored value → show a grayed-out hint; empty still means "all interfaces".
     String pmrAddrStored = ReadPmrBindAddressSetting().Trim();
@@ -250,6 +276,35 @@ void TFormMotecSettings::SaveToThresholds()
         g_thresholds.absConfounderMinPct         = StrToFloatDef(EditAbsConfounderMin->Text, g_thresholds.absConfounderMinPct);
         g_thresholds.absConfounderBrakeMinPct    = StrToFloatDef(EditAbsConfounderBrakeMin->Text, g_thresholds.absConfounderBrakeMinPct);
 
+        // Corner segmentation (Stage 2a)
+        g_thresholds.cornerEnabled            = ChkCornerEnabled->Checked;
+        g_thresholds.cornerLatGMin            = StrToFloatDef(EditCornerLatGMin->Text,            g_thresholds.cornerLatGMin);
+        g_thresholds.cornerLatGReleaseMin     = StrToFloatDef(EditCornerLatGReleaseMin->Text,     g_thresholds.cornerLatGReleaseMin);
+        g_thresholds.cornerMinDurationSec     = StrToFloatDef(EditCornerMinDuration->Text,        g_thresholds.cornerMinDurationSec);
+        g_thresholds.cornerMergeGapSec        = StrToFloatDef(EditCornerMergeGap->Text,           g_thresholds.cornerMergeGapSec);
+        g_thresholds.cornerSmoothSec          = StrToFloatDef(EditCornerSmoothSec->Text,          g_thresholds.cornerSmoothSec);
+        g_thresholds.cornerPeakProminenceMin  = StrToFloatDef(EditCornerPeakProminence->Text,     g_thresholds.cornerPeakProminenceMin);
+        g_thresholds.cornerMatchToleranceM    = StrToFloatDef(EditCornerMatchTolerance->Text,     g_thresholds.cornerMatchToleranceM);
+        g_thresholds.cornerTier2ConfidenceCap = StrToFloatDef(EditCornerTier2Cap->Text,           g_thresholds.cornerTier2ConfidenceCap);
+        g_thresholds.cornerMinSamples         = StrToIntDef(EditCornerMinSamples->Text,           g_thresholds.cornerMinSamples);
+        g_thresholds.cornerMinLapsReproduced  = StrToIntDef(EditCornerMinLapsReproduced->Text,    g_thresholds.cornerMinLapsReproduced);
+        g_thresholds.cornerMinLapsForTable    = StrToIntDef(EditCornerMinLapsTable->Text,         g_thresholds.cornerMinLapsForTable);
+        g_thresholds.baselineMinCorners       = StrToIntDef(EditBaselineMinCorners->Text,         g_thresholds.baselineMinCorners);
+        g_thresholds.baselineMinLaps          = StrToIntDef(EditBaselineMinLaps->Text,            g_thresholds.baselineMinLaps);
+        g_thresholds.flagSigma                = StrToFloatDef(EditCornerFlagSigma->Text,          g_thresholds.flagSigma);
+        g_thresholds.steerUnstableMax         = StrToFloatDef(EditCornerSteerUnstableMax->Text,   g_thresholds.steerUnstableMax);
+        g_thresholds.cornerHighLatGClassMin   = StrToFloatDef(EditCornerHighLatGClass->Text,      g_thresholds.cornerHighLatGClassMin);
+        g_thresholds.cornerLowLatGClassMax    = StrToFloatDef(EditCornerLowLatGClass->Text,       g_thresholds.cornerLowLatGClassMax);
+        g_thresholds.benefitCostRatioMin      = StrToFloatDef(EditCornerBenefitCostRatio->Text,   g_thresholds.benefitCostRatioMin);
+        g_thresholds.maxRecommendationsPerParam = StrToIntDef(EditCornerMaxRecsPerParam->Text,    g_thresholds.maxRecommendationsPerParam);
+        // Blank clears the key so the resolver emits nothing; a typed value (even 0) turns it on.
+        if (EditCornerNetRecMin->Text.Trim().IsEmpty()) {
+            g_thresholds.netRecommendationMinPresent = false;
+        } else {
+            g_thresholds.netRecommendationMin = StrToFloatDef(EditCornerNetRecMin->Text, g_thresholds.netRecommendationMin);
+            g_thresholds.netRecommendationMinPresent = true;
+        }
+
     } catch (...) {
         ShowMessage("Error: Invalid input values.");
         throw; 
@@ -307,6 +362,35 @@ void __fastcall TFormMotecSettings::ButtonSaveClick(TObject *Sender)
             ini->WriteFloat("Diagnostic", "TcsConfounderMinPct", g_thresholds.tcsConfounderMinPct);
             ini->WriteFloat("Diagnostic", "AbsConfounderMinPct", g_thresholds.absConfounderMinPct);
             ini->WriteFloat("Diagnostic", "AbsConfounderBrakeMinPct", g_thresholds.absConfounderBrakeMinPct);
+
+            // Corner segmentation (Stage 2a). Key names must stay identical to
+            // saveDefaultThresholds()/loadThresholdsPart1() in MotecSetupForm.cpp.
+            ini->WriteInteger("CornerSegmentation", "Enabled", g_thresholds.cornerEnabled ? 1 : 0);
+            ini->WriteFloat("CornerSegmentation", "LatGMin", g_thresholds.cornerLatGMin);
+            ini->WriteFloat("CornerSegmentation", "LatGReleaseMin", g_thresholds.cornerLatGReleaseMin);
+            ini->WriteFloat("CornerSegmentation", "MinDurationSec", g_thresholds.cornerMinDurationSec);
+            ini->WriteFloat("CornerSegmentation", "MergeGapSec", g_thresholds.cornerMergeGapSec);
+            ini->WriteFloat("CornerSegmentation", "SmoothSec", g_thresholds.cornerSmoothSec);
+            ini->WriteFloat("CornerSegmentation", "PeakProminenceMin", g_thresholds.cornerPeakProminenceMin);
+            ini->WriteInteger("CornerSegmentation", "MinSamples", g_thresholds.cornerMinSamples);
+            ini->WriteInteger("CornerSegmentation", "MinLapsReproduced", g_thresholds.cornerMinLapsReproduced);
+            ini->WriteFloat("CornerSegmentation", "HighLatGClassMin", g_thresholds.cornerHighLatGClassMin);
+            ini->WriteFloat("CornerSegmentation", "LowLatGClassMax", g_thresholds.cornerLowLatGClassMax);
+            ini->WriteFloat("CornerSegmentation", "MatchToleranceM", g_thresholds.cornerMatchToleranceM);
+            ini->WriteFloat("CornerSegmentation", "Tier2ConfidenceCap", g_thresholds.cornerTier2ConfidenceCap);
+            ini->WriteInteger("CornerSegmentation", "MinLapsForTable", g_thresholds.cornerMinLapsForTable);
+            ini->WriteInteger("CornerSegmentation", "BaselineMinCorners", g_thresholds.baselineMinCorners);
+            ini->WriteInteger("CornerSegmentation", "BaselineMinLaps", g_thresholds.baselineMinLaps);
+            ini->WriteFloat("CornerSegmentation", "FlagSigma", g_thresholds.flagSigma);
+            ini->WriteFloat("CornerSegmentation", "SteerUnstableMax", g_thresholds.steerUnstableMax);
+            // A blank field means "unset": erase the key so the next load restores
+            // the unset state instead of reading back a stale number (spec 11).
+            if (g_thresholds.netRecommendationMinPresent)
+                ini->WriteFloat("CornerSegmentation", "NetRecommendationMin", g_thresholds.netRecommendationMin);
+            else
+                ini->DeleteKey("CornerSegmentation", "NetRecommendationMin");
+            ini->WriteFloat("CornerSegmentation", "BenefitCostRatioMin", g_thresholds.benefitCostRatioMin);
+            ini->WriteInteger("CornerSegmentation", "MaxRecommendationsPerParam", g_thresholds.maxRecommendationsPerParam);
 
         } __finally {
             delete ini;
@@ -511,6 +595,33 @@ void TFormMotecSettings::TranslateUI()
     LblTcsConfounderMin->Caption = isFr ? "Confondeur TCS min (%) :" : "TCS confounder min (%):";
     LblAbsConfounderMin->Caption = isFr ? "Confondeur ABS min (%) :" : "ABS confounder min (%):";
     LblAbsConfounderBrakeMin->Caption = isFr ? "Confondeur ABS : frein min (%) :" : "ABS confounder brake min (%):";
+
+    TabCorner->Caption = isFr ? "Virages" : "Corners";
+    GroupCorner->Caption = isFr ? "Segmentation des virages" : "Corner Segmentation";
+    ChkCornerEnabled->Caption = isFr ? "Activer la segmentation des virages" : "Enable corner segmentation";
+    LblCornerLatGMin->Caption = isFr ? "Début de virage |acc. lat| (g) :" : "Corner start |latG| (g):";
+    LblCornerLatGReleaseMin->Caption = isFr ? "Fin de virage |acc. lat| (g) :" : "Corner release |latG| (g):";
+    LblCornerMinDuration->Caption = isFr ? "Durée min d'un virage (s) :" : "Min corner duration (s):";
+    LblCornerMergeGap->Caption = isFr ? "Intervalle de fusion (s) :" : "Merge gap (s):";
+    LblCornerSmoothSec->Caption = isFr ? "Lissage acc. lat (s) :" : "LatG smoothing (s):";
+    LblCornerPeakProminence->Caption = isFr ? "Proéminence min du pic (g) :" : "Min peak prominence (g):";
+    LblCornerMatchTolerance->Caption = isFr ? "Tolérance appex (m) :" : "Apex match tol. (m):";
+    LblCornerTier2Cap->Caption = isFr ? "Plafond confiance niveau 2 :" : "Tier-2 confidence cap:";
+    LblCornerMinSamples->Caption = isFr ? "Échantillons min / virage :" : "Min samples/corner:";
+    LblCornerMinLapsReproduced->Caption = isFr ? "Tours min pour une tendance :" : "Min laps for a tendency:";
+    LblCornerMinLapsTable->Caption = isFr ? "Tours min pour afficher le virage :" : "Min laps to list corner:";
+    LblBaselineMinCorners->Caption = isFr ? "Virages min / référence :" : "Min corners/baseline:";
+    LblBaselineMinLaps->Caption = isFr ? "Tours min / référence :" : "Min laps/baseline:";
+    LblCornerFlagSigma->Caption = isFr ? "Sigma de détection (MAD) :" : "Flag sigma (MAD):";
+    LblCornerSteerUnstableMax->Caption = isFr ? "Dispersion direction max (deg) :" : "Max steer spread (deg):";
+    LblCornerHighLatGClass->Caption = isFr ? "Classe haute : acc. lat min (g) :" : "High class |latG| min (g):";
+    LblCornerLowLatGClass->Caption = isFr ? "Classe basse : acc. lat max (g) :" : "Low class |latG| max (g):";
+    LblCornerBenefitCostRatio->Caption = isFr ? "Rapport bénéfice/coût min :" : "Min benefit/cost ratio:";
+    LblCornerMaxRecsPerParam->Caption = isFr ? "Recommandations max / paramètre :" : "Max recs per parameter:";
+    LblCornerNetRecMin->Caption = isFr ? "Seuil recommandation nette :" : "Net recommendation min:";
+    LblCornerHint->Caption = isFr
+        ? "« Seuil recommandation nette » vide = aucune recommandation de réglage n'est émise. Un redémarrage est requis après l'enregistrement."
+        : "Empty \"Net recommendation min\" = no setup recommendations are emitted. Restart is required after saving.";
 
     ButtonSave->Caption = isFr ? "Enregistrer" : "Save";
     ButtonCancel->Caption = isFr ? "Annuler" : "Cancel";
