@@ -76,7 +76,7 @@ Source file (CSV / LD-LDX) / Live capture (AMS2, AC EVO, PMR UDP, RaceRoom)
 
 | File | Purpose | Loaded by |
 |------|---------|-----------|
-| `MotecDataAnalyser.ini` | UI options: ReportLanguage, ChannelProfile, LastFolder; `[WebServer]` tablet viewer port / bind / LAN opt-in / access token; `[ReleaseInfo]` update cache + declined tags | on start / on change |
+| `MotecDataAnalyser.ini` | UI options: `[General]` ReportLanguage / ChannelProfile / LiveCapture / PreReleaseUpdates, per-dialog `LastFolder`; `[Window]` geometry; `[PMR]` Port; `[WebServer]` tablet viewer port / bind / LAN opt-in / access token; `[ReleaseInfo]` update cache + declined tags | on start / on change |
 | `MotecDataAnalyser.thresholds.ini` | Numeric thresholds (`g_thresholds`), `[SymptomWeights]` overrides, `[Diagnostic]` detector constants, `[CornerSegmentation]` block; auto-created if missing | at startup -> **restart required** after edits |
 | `MotecDataAnalyser.rules.json` *(optional)* | Custom symptoms / aliases / weights (JSON). Fallback: `buildDefaults()` in code | at startup, before thresholds |
 | `MotecDataAnalyser.mapping.json` | Channel alias mappings per profile (EVOM1, AMS2, PMR, R3E) + virtual channels (Rake) | at startup, after rules |
@@ -95,7 +95,8 @@ Priority for cause weights: **INI `[SymptomWeights]` > rules.json > `buildDefaul
 
 - `instance()`, `load(path) -> RuleLoadStatus{Ok, FileNotFound, ParseError}`, `resetToDefaults()`
 - `findRule(symptom)`, `rules()` / `rulesRef()`
-- `resolveAlias(profile, key, outKey)` — generic first, then profile-specific
+- `resolveAlias(profile, key, outKey)` — generic alias table first, then the profile-specific
+  table (which today exists for `ChannelProfile::EvoM1` only)
 - `loadChannelMappings(path)` — parses `mapping.json` into `channelMappings()`
 - `buildDefaults()` — built-in symptom catalog with causes + weights
 
@@ -183,8 +184,8 @@ before `LapStats` (around lines **1774-1775**), and `CornerIdentity.h` near the 
 - `CornerIdentity.h` — `CornerKey` / `CornerTier` / `CornerClass` + track-id helpers, no deps.
 - `CornerSegmenter.h` — turns one lap's sample stream into per-corner evidence
   (`addSample(CornerSample)`, `setTrackIdentity()`, `reset()`). Gated by the
-  `[CornerSegmentation]` block in `thresholds.ini` (18 thresholds, editable in the
-  **Corner Segmentation** settings tab, P1-11). Disabled by default.
+  `[CornerSegmentation]` block in `thresholds.ini` (20 numeric thresholds plus `Enabled`,
+  editable in the **Corners** settings tab, P1-11). Disabled by default.
 - `CornerAnalysis.h` — the track-corner data model + `buildCornerEvidence(lap.corners, ...)`,
   rendered by `buildCornerTable()` into the **same** `ReportSection::Diagnostics`.
   Guarded by `lap.cornersAvailable()`.
@@ -219,7 +220,7 @@ thread and queues frames under `frameMutex`:
 
 | Profile | Poll cadence | Note |
 |---------|--------------|------|
-| AC EVO | 1 ms | sim writes ~60 Hz+; 1 ms never misses a frame |
+| AC EVO | 1 ms | sim writes the physics page at ~333 Hz (~every 3 ms); 1 ms never misses a frame |
 | AMS2 | 8 ms | chosen to exceed the sim's `mSequenceNumber` write rate |
 | RaceRoom (R3E) | 1 ms | sim writes ~400 Hz; torn reads rejected by the tick double-check in `R3eReadFrame` |
 | (not connected) | 10 ms | idle backoff |
@@ -283,7 +284,7 @@ The **adaptive** `LiveTimer->Interval` is clamped to **2-33 ms** and written at 
 |------|------|
 | `Project1.cpp` | `WinMain`, creates `TFormMotecSetup`; handles the `/updated` swap cleanup |
 | `MotecSetupForm.h/.cpp/.dfm` | Main VCL form: file dialogs, progress, report tabs, GDI+ paint boxes (tyre temps, suspension/damper), threshold INI load/save, live-capture wiring + threading, self-update UI |
-| `MotecSettingsForm.h/.cpp/.dfm` | Threshold editor dialog (9 tabs: General, Tyre, Handling, Thermal, Suspension, PMR, Tablet, Diagnostics, Corner Segmentation). Reads/writes `g_thresholds` directly |
+| `MotecSettingsForm.h/.cpp/.dfm` | Threshold editor dialog (9 tabs: General, Tyre, Handling, Thermal, Suspension, PMR UDP, Tablet Viewer, Diagnostics, Corners). Reads/writes `g_thresholds` directly |
 | `LiveChannelResolver.h/.cpp` | Table-driven live feed: `ResolvedChannelTable::build(profile)` resolves mapping.json LIVE rows into per-alias value sinks (`FeedLapFromTable(lap, rawDict, table, tSeconds)`); damper dual-write for PMR (springStrain → susTravel + damper addSample) attached at build time. Ride-height sinks: `Ride_Height_FL→aeroHeight0`, `FR→aeroHeight1`, `RL→aeroHeight2`, `RR→aeroHeight3` |
 | `MotecSetupAnalyzer.h` | Core types: `LapStats`, `DataProvider`, `AnalysisAlias`, `ChannelMapping`, `AnalysisRule`, `AnalysisRegistry`, `AnalysisResult`, `AnalysisSettings`, `Thresholds` + `g_thresholds`, **5** inline rule classes, damper-velocity detection (`evaluateDamperWheel`, `hasDamperIssue`), `CauseEntry` (used by the `diag::` cause ranking). Includes `CornerIdentity.h` early and `CornerAnalysis.h` + `CornerSegmenter.h` just before `LapStats` |
 | `DiagnosticEngine.h` | `namespace diag`: 8 symptom detectors, `DiagnosticRegistry`, `buildDefaultDiagnosticRegistry()`, `findSymptom()`, `rankCauses()` -> `DiagnosticFinding` |
@@ -293,7 +294,7 @@ The **adaptive** `LiveTimer->Interval` is clamped to **2-33 ms** and written at 
 | `CornerSegmenter.h` | Stage 2a: lap sample stream -> per-corner segments (`addSample`, `setTrackIdentity`), gated by `[CornerSegmentation]` |
 | `analyze_motec_setup.cpp` | LD/LDX parsing (`parseMotecLd`), `buildDataProviderFromLap`, `evaluateLapWithRules`, `mapAnalysisResultToReportSection`, `saveSymptomWeights`/`loadSymptomWeights`. File-import path still uses flat alias maps (not migrated — no silent-gap risk, see plan §11 Q6) |
 | `RuleConfig.h/.cpp` | Singleton: symptom registry + channel alias mappings + JSON parser. `buildDefaults()`, `resolveAlias()`, `loadChannelMappings()` |
-| `VehicleDb.h/.cpp` (+ `VehicleDbRow.h`, `VehicleDbBuckets.h`, 4× `VehicleDbData_*.cpp`) | **Layer 1** embedded AMS2 vehicle DB (507 cars). Plain C++ aggregate rows — one aligned line per car, split by letter range. Source JSON (`data/reference/ams2_vehicles_db.json`) is converted to `.cpp` tables by `scripts/json_to_vehicle_db.py`; no runtime file I/O or JSON parsing. Typed API: `Ams2VehicleDb::instance()` → `find(name, car)` / `vehicleCount()` / `allNames()`, exposing mass/CG + per-wheel brake temp ranges + engine temps |
+| `VehicleDb.h/.cpp` (+ `VehicleDbRow.h`, `VehicleDbBuckets.h`, 4× `VehicleDbData_*.cpp`) | **Layer 1** embedded AMS2 vehicle DB (**506 cars** at runtime: 159 + 160 + 160 + 27 across the four letter buckets; the `// 160 cars` / `(507 cars)` comments the generator writes into `VehicleDbBuckets.h` and `VehicleDbData_A_F.cpp` are stale — the counts come from `sizeof`, so the API is right regardless). Plain C++ aggregate rows — one aligned line per car, split by letter range. Source JSON (`data/reference/ams2_vehicles_db.json`) is converted to `.cpp` tables by `scripts/json_to_vehicle_db.py`; no runtime file I/O or JSON parsing. Typed API: `Ams2VehicleDb::instance()` → `find(name, car)` / `vehicleCount()` / `allNames()`, exposing mass/CG + per-wheel brake temp ranges + engine temps |
 | `LapReportGenerator.h/.cpp` | Lap selection/averaging, report section generation (`generate*`), `buildDiagnosticsSection()`, `buildCornerTable()`, `ReportResult` |
 | `MotecToCSV.h/.cpp` | Binary LD/LDX decoder (`DecodeMotecLd`), Bresenham resampling, beacon markers, session metadata |
 | `LdEncoder.h/.cpp` | Writes MoTeC-compatible binary `.ld` files + XML `.ldx` beacon companions; layout is the inverse of `DecodeMotecLd()` |
@@ -310,7 +311,6 @@ The **adaptive** `LiveTimer->Interval` is clamped to **2-33 ms** and written at 
 | `r3e.h` | RaceRoom shared-memory layout (`r3e_shared`, `r3e_int32` typedef, `player.game_simulation_ticks`) |
 | `Ams2SharedMemory.h`, `AcsEvoSharedMemory.h` | Shared-memory layout structs |
 | `Project1PCH1.h` | Precompiled header (`vcl.h`, `tchar.h`) |
-| `Unit1.h/.cpp/.dfm` | Leftover default form — not the main UI |
 | `MotecDataAnalyser.mapping.json` | Channel alias mappings (copied to build output by `Project1.cbproj`) |
 
 ## 10. Key Design Constraints
@@ -345,7 +345,10 @@ The **adaptive** `LiveTimer->Interval` is clamped to **2-33 ms** and written at 
 1. **Verify Aliases**: Check `RuleConfig.cpp` / `mapping.json` to ensure all required channels are mapped as semantic aliases. If not, add them first.
 2. **Create Rule Class**: Inherit from `AnalysisRule` in `MotecSetupAnalyzer.h`. Implement `requiredInputs()` and `evaluate()`.
 3. **Register**: Add the rule to `buildDefaultAnalysisRegistry()`.
-4. **Ensure Localization**: Wrap all user-facing strings in `tr()` for English/French support.
+4. **Ensure Localization**: There is **no** global `tr()` function. Each rule declares a local
+   lambda at the top of its `evaluate()` —
+   `auto tr = [&](const std::string& en, const std::string& fr) -> std::string { return settings.language == ReportLanguage::French ? fr : en; };`
+   (see `MotecSetupAnalyzer.h:796`) — and wraps every user-facing string in `tr(en, fr)`.
 
 For a **symptom detector** instead of a rule, work in `DiagnosticEngine.h`
 (`DiagnosticRule` -> `DiagnosticFinding`), register it in
