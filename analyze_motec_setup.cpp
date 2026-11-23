@@ -199,6 +199,10 @@ enum ChannelDispatch {
     CH_TCS_ACTIVE,
     CH_ABS_ACTIVE,
     CH_LAP_BEACON,
+    // Lap-boundary fallback signals (P1-8). Consumed by the boundary pre-pass
+    // in parseMotecLd(), never by the per-row aggregation loop.
+    CH_LAP_NUMBER,
+    CH_BEACON_NUMBER,
     // Track position / progression (Stage 2a, spec 5.4 item 1). These feed the
     // corner segmenter; nothing else consumes them.
     CH_POSITION_X,
@@ -242,6 +246,12 @@ static ChannelDispatch dispatchForChannel(const std::string& key, ChannelProfile
         {"TYRE_TAIR_RR", CH_TYRE_TAIR_RR}, {"SUSP_VEL_LF", CH_SUSP_VEL_LF}, {"SUSP_VEL_RF", CH_SUSP_VEL_RF},
         {"SUSP_VEL_LR", CH_SUSP_VEL_LR}, {"SUSP_VEL_RR", CH_SUSP_VEL_RR}, {"BRAKE_BIAS_SETTING", CH_BRAKE_BIAS_SETTING},
         {"TCS_ACTIVE", CH_TCS_ACTIVE}, {"ABS_ACTIVE", CH_ABS_ACTIVE}, {"LAP_BEACON", CH_LAP_BEACON},
+        // Lap-boundary fallback (P1-8). "Lap Number" (AMS2) and "LAP_NUMBER"
+        // (AC EVO) both normalise to LAP_NUMBER, and the generic alias table in
+        // RuleConfig already maps them to that key, so no mapping.json row is
+        // needed. BR2_BEACON_NUMBER is the AMS2 beacon *identity* channel that
+        // tells the start/finish pulse apart from the sector pulses.
+        {"LAP_NUMBER", CH_LAP_NUMBER}, {"BR2_BEACON_NUMBER", CH_BEACON_NUMBER},
         // Track position / progression. Keys are what normalizeChannelName()
         // produces from the simulator's own channel names ("Position X" ->
         // POSITION_X, "GPS Latitude" -> GPS_LATITUDE), so no mapping.json alias
@@ -329,6 +339,96 @@ std::vector<AnalysisResult> evaluateLapWithRules(const LapStats& lap,
     return registry.evaluateAll(provider, settings);
 }
 
+// P1-8: derive lap boundaries from the recorded channels when the companion
+// .ldx marker file is missing. Without this, a .ld file with no .ldx sidecar
+// collapses into a single lap.
+//
+// Preference order, established by probing the whole sample corpus:
+//   1. "Lap Number" rising edge. Reproduces the .ldx marker times to within one
+//      master sample in all ten AMS2 sessions, and needs no tuning.
+//   2. Beacon pulse whose identity (BR2 Beacon Number) is 1. Equally exact, and
+//      it also finds the crossings the .ldx marker list itself is missing.
+//   3. Bare beacon pulse. AMS2 fires a beacon at every sector, so this yields
+//      roughly three pulses per lap; the minLapDurationSec gate is what keeps
+//      those from fragmenting the laps.
+//
+// The scan steps the chosen column's NATIVE samples at its own frequency. The
+// main loop's Bresenham cursor must not be touched, and comparing against the
+// previous master row would see a one-sample-wide pulse many times over.
+static std::vector<double> detectLapBoundariesFromChannels(
+    const std::vector<MotecColumnInfo>& columns,
+    const std::vector<ChannelDispatch>& colDispatch,
+    double minLapDurationSec)
+{
+    int lapNumberCol = -1;
+    int beaconCol = -1;
+    int beaconNumberCol = -1;
+    for (size_t i = 0; i < columns.size(); ++i) {
+        if (columns[i].values.empty() || columns[i].frequency <= 0)
+            continue;
+        // AMS2 sessions carry duplicate copies of the lap counter; the first
+        // usable copy is as good as any.
+        if (lapNumberCol < 0 && colDispatch[i] == CH_LAP_NUMBER)
+            lapNumberCol = (int)i;
+        else if (beaconCol < 0 && colDispatch[i] == CH_LAP_BEACON)
+            beaconCol = (int)i;
+        else if (beaconNumberCol < 0 && colDispatch[i] == CH_BEACON_NUMBER)
+            beaconNumberCol = (int)i;
+    }
+
+    int sourceCol = -1;
+    bool useLapNumberEdge = false;
+    bool requireStartFinishIdentity = false;
+    if (lapNumberCol >= 0) {
+        sourceCol = lapNumberCol;
+        useLapNumberEdge = true;
+    } else if (beaconCol >= 0) {
+        sourceCol = beaconCol;
+        requireStartFinishIdentity = beaconNumberCol >= 0;
+    }
+    if (sourceCol < 0)
+        return std::vector<double>();
+
+    const MotecColumnInfo& col = columns[sourceCol];
+    const double invFrequency = 1.0 / col.frequency;
+    const std::vector<double>* identity =
+        requireStartFinishIdentity ? &columns[beaconNumberCol].values : NULL;
+
+    std::vector<double> boundaries;
+    double previousValue = 0.0;
+    double lastBoundary = -1e300;
+    for (size_t sample = 0; sample < col.values.size(); ++sample) {
+        const double value = col.values[sample];
+        bool boundary = false;
+        if (useLapNumberEdge) {
+            // The counter is held at its initial value until the car goes green,
+            // so only a genuine increment counts (never the first sample).
+            boundary = sample > 0 && value > previousValue + 0.5;
+        } else {
+            // A beacon pulse is one native sample wide: trigger on the leading
+            // edge only, otherwise a single pulse would look like one boundary
+            // per master row.
+            boundary = value > 0.5 && previousValue <= 0.5;
+            if (boundary && identity) {
+                // Sector 2 and 3 beacons are interleaved with the start/finish
+                // pulse; identity 1 is the only one that ends a lap.
+                boundary = sample < identity->size() &&
+                           std::abs((*identity)[sample] - 1.0) < 0.5;
+            }
+        }
+        previousValue = value;
+        if (!boundary)
+            continue;
+
+        const double timeValue = sample * invFrequency;
+        if (timeValue - lastBoundary < minLapDurationSec)
+            continue;
+        boundaries.push_back(timeValue);
+        lastBoundary = timeValue;
+    }
+    return boundaries;
+}
+
 // ===============================
 // Analyse des fichiers LD/LDX (décodage binaire puis agrégation par tour)
 // ===============================
@@ -363,7 +463,6 @@ bool parseMotecLd(const std::string& path,
     std::size_t sampleCount = static_cast<std::size_t>(duration * masterFrequency);
     size_t nextBeaconMarker = 0;
     double previousTime = 0.0;
-    double previousBeacon = -1.0;
     int lapCounter = 1;
     LapStats currentLap;
     currentLap.lapNumber = lapCounter;
@@ -379,6 +478,12 @@ bool parseMotecLd(const std::string& path,
         colDispatch[i] = dispatchForChannel(key, profile);
         conversionForChannel(key, columns[i].unit, colFactor[i], colOffset[i]);
     }
+
+    // P1-8: no .ldx markers means no lap boundaries at all, so fall back to the
+    // lap counter / beacon channels recorded inside the .ld itself.
+    if (beaconMarkers.empty())
+        beaconMarkers = detectLapBoundariesFromChannels(columns, colDispatch,
+                                                       g_thresholds.minLapDurationSec);
 
     // Integer resampling cursors: advance each column's sample index with exact
     // integer arithmetic (Bresenham) instead of a float multiply per cell.
@@ -429,7 +534,6 @@ bool parseMotecLd(const std::string& path,
 
     for (std::size_t row = 0; row < sampleCount; ++row) {
         double timeValue = static_cast<double>(row) / static_cast<double>(masterFrequency);
-        double beacon = 0.0;
         bool newLap = false;
 
         if (progressCallback && sampleCount > 0 && row % std::max<size_t>(1, sampleCount / 100) == 0) {
@@ -589,7 +693,12 @@ bool parseMotecLd(const std::string& path,
                 case CH_BRAKE_BIAS_SETTING: currentLap.brakeBiasSetting.add(value); break;
                 case CH_TCS_ACTIVE: currentLap.tcsActive.add(value); break;
                 case CH_ABS_ACTIVE: currentLap.absActive.add(value); break;
-                case CH_LAP_BEACON: beacon = value; break;
+                // Consumed by detectLapBoundariesFromChannels() before the loop,
+                // not per row (P1-8). Nothing to aggregate here.
+                case CH_LAP_BEACON:
+                case CH_LAP_NUMBER:
+                case CH_BEACON_NUMBER:
+                    break;
                 case CH_POSITION_X: samplePosX = value; break;
                 case CH_POSITION_Y: samplePosY = value; break;
                 case CH_POSITION_Z: samplePosZ = value; break;
@@ -653,7 +762,6 @@ bool parseMotecLd(const std::string& path,
         }
 
         previousTime = timeValue;
-        previousBeacon = beacon;
     }
 
     if (currentLap.rowCount > 0) {

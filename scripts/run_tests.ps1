@@ -76,6 +76,14 @@ $HARNESS = @(
     @{ Name="ld_bounds";         Exe="test_ld_bounds.exe";
         Args=@("-I..","-o","test_ld_bounds.exe", "..\MotecToCSV.cpp", "test_ld_bounds.cpp",
               "rtl.lib","cp32mt.lib","rtle.lib") },
+    # P1-8 regression: channel-based lap-boundary fallback in parseMotecLd when no
+    # .ldx marker file is present. Builds synthetic LD files, so it needs the full
+    # parser TU set (same as report_json); g_thresholds comes from analyze_motec_setup.cpp.
+    @{ Name="lap_boundaries";    Exe="test_lap_boundaries.exe";
+        Args=@("-I..","-o","test_lap_boundaries.exe", "..\analyze_motec_setup.cpp", "..\MotecToCSV.cpp",
+              "..\RuleConfig.cpp", "..\LapReportGenerator.cpp", "..\VehicleDb.cpp", "..\ReleaseInfo.cpp",
+              "..\VehicleDbData_A_F.cpp","..\VehicleDbData_F_M.cpp","..\VehicleDbData_M_S.cpp","..\VehicleDbData_S_V.cpp",
+              "test_lap_boundaries.cpp", "rtl.lib","vcl.lib","cp32mt.lib") },
     # Stage 2a corner segmentation. Header-only (CornerAnalysis.h / CornerSegmenter.h come in via
     # MotecSetupAnalyzer.h), so nothing but the test TU is compiled; this harness owns g_thresholds.
     @{ Name="corner_analysis";   Exe="test_corner_analysis.exe";

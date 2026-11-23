@@ -264,6 +264,11 @@ struct Thresholds {
     double lapTimeGapMax = 10.0;
     double minValidLapTimeMultiplier = 0.7; // Valid lap window: best * multiplier (lower bound)
     double maxValidLapTimeMultiplier = 1.3; // Valid lap window: best * multiplier (upper bound)
+    // P1-8: when a .ld has no .ldx sidecar, lap boundaries come from the lap
+    // counter or beacon channel. AMS2 fires a beacon at every sector, so the
+    // gate below is what stops sector pulses from fragmenting a lap. Shortest
+    // AMS2 lap in the sample corpus is 64 s; shortest sector is 17 s.
+    double minLapDurationSec = 30.0;
 
     // Confidence scoring
     double confidenceLow = 0.30;

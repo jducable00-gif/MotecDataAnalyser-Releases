@@ -875,6 +875,7 @@ void saveDefaultThresholds()
 		ini->WriteFloat("Lap", "TimeGapMax", g_thresholds.lapTimeGapMax);
 		ini->WriteFloat("Lap", "MinValidTimeMult", g_thresholds.minValidLapTimeMultiplier);
 		ini->WriteFloat("Lap", "MaxValidTimeMult", g_thresholds.maxValidLapTimeMultiplier);
+		ini->WriteFloat("Lap", "MinDurationSec", g_thresholds.minLapDurationSec);
 
 		// Confidence scoring
 		ini->WriteFloat("Confidence", "Low", g_thresholds.confidenceLow);
@@ -1096,6 +1097,7 @@ void loadThresholdsPart2(TIniFile* ini)
 	g_thresholds.lapTimeGapMax = ini->ReadFloat("Lap", "TimeGapMax", g_thresholds.lapTimeGapMax);
 	g_thresholds.minValidLapTimeMultiplier = ini->ReadFloat("Lap", "MinValidTimeMult", g_thresholds.minValidLapTimeMultiplier);
 	g_thresholds.maxValidLapTimeMultiplier = ini->ReadFloat("Lap", "MaxValidTimeMult", g_thresholds.maxValidLapTimeMultiplier);
+	g_thresholds.minLapDurationSec = ini->ReadFloat("Lap", "MinDurationSec", g_thresholds.minLapDurationSec);
 
 	// Confidence scoring
 	g_thresholds.confidenceLow = ini->ReadFloat("Confidence", "Low", g_thresholds.confidenceLow);
