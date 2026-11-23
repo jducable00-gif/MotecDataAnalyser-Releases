@@ -897,19 +897,15 @@ static std::string buildDiagnosticsSection(const std::vector<DiagnosticFinding>&
                                            ReportLanguage language) {
     if (diagFindings.empty()) return "";
 
-    bool anyCategoricalRec = false;
     std::string out;
     for (const auto& f : diagFindings) {
         bool rec = false;
         std::string block = renderDiagnosticBlock(f, provider, profile, language, rec);
         if (!block.empty()) {
-            anyCategoricalRec |= rec;   // track across all findings
             if (!out.empty()) out += "\n";
             out += block;
         }
     }
-
-    (void)anyCategoricalRec;   // hasRecommendation is set by the caller via a separate pass.
 
     // P1-7: canCategorizeSetting() is EvoM1-only, so on AMS2 / PMR / R3E every finding
     // silently falls back to "run comparative A/B test". State the restriction once,
@@ -1001,19 +997,15 @@ static std::string buildCornerTable(const std::vector<CornerEvidence>& evidence,
     return out.str();
 }
 
-// --- Helper: re-run gate check to determine if ANY finding emitted a categorical rec --
-static bool anyFindingHasCategoricalRec(const std::vector<DiagnosticFinding>& diagFindings,
-                                        const DataProvider& provider,
-                                        ChannelProfile profile) {
-    for (const auto& f : diagFindings) {
-        bool gateA = (f.confidence >= g_thresholds.confidenceMedium);
-        if (!gateA) continue;
-
-        ValidationCoverage cov = checkValidationChannels(diag::findSymptom(f.symptomId), provider);
-        if (cov.anyPresent() && canCategorizeSetting(profile)) return true;
-    }
-    return false;
-}   // anyFindingHasCategoricalRec
+// --- Helper: is the Diagnostics section actionable? ---------------------------
+// P1-7: tab visibility used to hinge on canCategorizeSetting(), which is EvoM1-only,
+// so AMS2 / PMR / R3E users never saw the tab at all — not even the per-corner
+// evidence table, which is profile-independent. Ranked causes plus a comparative
+// A/B test are actionable advice, so any finding (or any corner evidence) counts.
+static bool diagnosticsSectionIsActionable(const std::vector<DiagnosticFinding>& diagFindings,
+                                           const std::string& sectionContent) {
+    return !diagFindings.empty() || !sectionContent.empty();
+}
 
 }   // anonymous namespace — Phase 3 helpers end here
 
@@ -1130,8 +1122,8 @@ ReportResult LapReportGenerator::generate(const LapStats& lap,
 
         if (!diagFindings.empty()) {
             SectionData& ddata = result[ReportSection::Diagnostics];
-            ddata.content         = buildDiagnosticsSection(diagFindings, diagProvider, profile, language);
-            ddata.hasRecommendation = anyFindingHasCategoricalRec(diagFindings, diagProvider, profile);
+            ddata.content           = buildDiagnosticsSection(diagFindings, diagProvider, profile, language);
+            ddata.hasRecommendation = diagnosticsSectionIsActionable(diagFindings, ddata.content);
         }
 
         // Stage 2a: per-corner evidence appended to the same section. Empty
@@ -1153,6 +1145,9 @@ ReportResult LapReportGenerator::generate(const LapStats& lap,
                 if (!ddata.content.empty())
                     ddata.content += "\n\n";
                 ddata.content += table + "\n";
+                // P1-7: the corner table is evidence the user can act on even with no
+                // diagnostic findings and no categorical advice available.
+                ddata.hasRecommendation = true;
             }
         }
     }

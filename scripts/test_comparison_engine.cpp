@@ -947,6 +947,53 @@ static void testFileSha256() {
 }
 
 // ===========================================================================
+// N. Diagnostics section visibility across profiles (P1-7).
+// =============================================================================
+// Before P1-7, hasRecommendation on the Diagnostics section hinged on
+// canCategorizeSetting(), which is EvoM1-only, so the tab was never shown for
+// AMS2 / PMR / R3E. Ranked causes + a comparative A/B test are actionable, so
+// the tab must show and say why the advice is not categorical.
+static void testDiagnosticsVisibility() {
+    section("N: Diagnostics section visibility across profiles (P1-7)");
+
+    // A lap that reliably fires rear_traction_loss_on_exit.
+    LapStats slip;
+    fill(slip.wheelSlipLR, 20.0);
+    fill(slip.wheelSlipRR, 18.0);
+
+    static const char kNote[] = "Categorical setup advice is not available";
+
+    ReportResult rrAms2 = LapReportGenerator::generate(
+        slip, ReportLanguage::English, ChannelProfile::AMS2);
+    const SectionData& diagAms2 = rrAms2[ReportSection::Diagnostics];
+    CHECK_MSG(!diagAms2.content.empty(),
+              "N1: AMS2 diagnostics section must have content when a finding fires");
+    CHECK_MSG(diagAms2.hasRecommendation,
+              "N1: AMS2 diagnostics section must be actionable (tab visible)");
+    CHECK_MSG(diagAms2.content.find(kNote) != std::string::npos,
+              "N1: AMS2 must state the categorical-advice restriction explicitly");
+    CHECK_MSG(diagAms2.content.find("comparative A/B test") != std::string::npos,
+              "N1: AMS2 must still offer the comparative A/B test");
+
+    ReportResult rrEvo = LapReportGenerator::generate(
+        slip, ReportLanguage::English, ChannelProfile::EvoM1);
+    const SectionData& diagEvo = rrEvo[ReportSection::Diagnostics];
+    CHECK_MSG(diagEvo.hasRecommendation,
+              "N2: EvoM1 diagnostics section stays actionable");
+    CHECK_MSG(diagEvo.content.find(kNote) == std::string::npos,
+              "N2: the restriction note must not appear on the EvoM1 profile");
+
+    // No findings at all -> section stays absent, so the tab stays hidden.
+    LapStats quiet;
+    ReportResult rrQuiet = LapReportGenerator::generate(
+        quiet, ReportLanguage::English, ChannelProfile::AMS2);
+    CHECK_MSG(rrQuiet.count(ReportSection::Diagnostics) == 0,
+              "N3: no findings and no corner data -> no Diagnostics section");
+
+    std::printf("   diagnostics visibility: AMS2 visible + explained, EvoM1 unchanged\n");
+}
+
+// ===========================================================================
 int main() {
     std::printf("Phase 4 diagnostic-engine test harness\n");
     std::printf("-----------------------------------------------\n");
@@ -984,6 +1031,7 @@ int main() {
     testBrakePerCar();
     testReleaseInfo();
     testFileSha256();
+    testDiagnosticsVisibility();
 
     std::printf("\n-----------------------------------------------\n");
     if (g_failures == 0) {
