@@ -438,6 +438,7 @@ void mergeJsonChannelMapping(std::vector<ChannelMapping>& mappings,
         mapping.channel = trimCopy(jsonString(jsonObjectField(value, "channel")));
         mapping.standardUnit = trimCopy(jsonString(jsonObjectField(value, "unit")));
         mapping.sourceUnit = trimCopy(jsonString(jsonObjectField(value, "sourceUnit")));
+        mapping.feed = jsonGetBool(jsonObjectField(value, "feed"), true);
         mapping.factor = jsonGetDouble(jsonObjectField(value, "factor"), 1.0);
         mapping.offset = jsonGetDouble(jsonObjectField(value, "offset"), 0.0);
 

@@ -463,7 +463,15 @@ enum class AnalysisAlias {
     TyreAirTempLF,
     TyreAirTempRF,
     TyreAirTempLR,
-    TyreAirTempRR
+    TyreAirTempRR,
+
+    // --- Tyre average tread temperature per wheel station ---
+    // AMS2 mTyreTemp[N] and R3E tireAvgTemp[N] (mean of the 3 tread positions) both
+    // publish a single per-wheel average that has no shoulder breakdown.
+    TyreAvgTempLF,
+    TyreAvgTempRF,
+    TyreAvgTempLR,
+    TyreAvgTempRR
 };
 
 enum class VirtualChannelOperation {
@@ -489,6 +497,9 @@ struct ChannelMapping {
     std::string channel;
     std::string standardUnit;
     std::string sourceUnit;
+    // false = the row documents a channel the sim publishes but nothing in the app
+    // consumes yet (catalog-only). build() then never reports it as a missing sink.
+    bool feed = true;
     double factor = 1.0;
     double offset = 0.0;
     AnalysisAlias virtualAlias = AnalysisAlias::Rake;
@@ -1741,6 +1752,12 @@ struct LapStats {
     StatSummary tyreAirTempLR;
     StatSummary tyreAirTempRR;
 
+    // Tyre average tread temps (AMS2 mTyreTemp, R3E tireAvgTemp)
+    StatSummary tyreAvgTempLF;
+    StatSummary tyreAvgTempRF;
+    StatSummary tyreAvgTempLR;
+    StatSummary tyreAvgTempRR;
+
     // Brake torque (EVO BRAKE_TORQUE_XX)
     StatSummary brakeTorqueLF;
     StatSummary brakeTorqueRF;
@@ -2249,6 +2266,12 @@ inline DataProvider buildDataProviderFromLap(const LapStats& lap) {
     addSummaryValue(provider, AnalysisAlias::TyreAirTempRF, lap.tyreAirTempRF);
     addSummaryValue(provider, AnalysisAlias::TyreAirTempLR, lap.tyreAirTempLR);
     addSummaryValue(provider, AnalysisAlias::TyreAirTempRR, lap.tyreAirTempRR);
+
+    // --- Tyre average tread temps per wheel station (Phase 0) ---
+    addSummaryValue(provider, AnalysisAlias::TyreAvgTempLF, lap.tyreAvgTempLF);
+    addSummaryValue(provider, AnalysisAlias::TyreAvgTempRF, lap.tyreAvgTempRF);
+    addSummaryValue(provider, AnalysisAlias::TyreAvgTempLR, lap.tyreAvgTempLR);
+    addSummaryValue(provider, AnalysisAlias::TyreAvgTempRR, lap.tyreAvgTempRR);
 
     return provider;
 }

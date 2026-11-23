@@ -79,6 +79,13 @@ static void SinkTyreAirRF(LapStats& l, double v)        { l.tyreAirTempRF.add(v)
 static void SinkTyreAirLR(LapStats& l, double v)        { l.tyreAirTempLR.add(v); }
 static void SinkTyreAirRR(LapStats& l, double v)        { l.tyreAirTempRR.add(v); }
 
+// Tyre average tread temps — AMS2 mTyreTemp[N] and R3E tireAvgTemp[N] (the latter is
+// the mean of the 3 tread positions, already computed in RaceRoomLiveCapture).
+static void SinkTyreAvgLF(LapStats& l, double v)        { l.tyreAvgTempLF.add(v); }
+static void SinkTyreAvgRF(LapStats& l, double v)        { l.tyreAvgTempRF.add(v); }
+static void SinkTyreAvgLR(LapStats& l, double v)        { l.tyreAvgTempLR.add(v); }
+static void SinkTyreAvgRR(LapStats& l, double v)        { l.tyreAvgTempRR.add(v); }
+
 // Brake torque — EVO only (BRAKE_TORQUE_XX).
 static void SinkBrakeTorqueLF(LapStats& l, double v)    { l.brakeTorqueLF.add(v); }
 static void SinkBrakeTorqueRF(LapStats& l, double v)    { l.brakeTorqueRF.add(v); }
@@ -234,6 +241,12 @@ static const std::unordered_map<string, ValueSink>& AliasDispatchMap() {
         LCR_ALIAS(Tyre_Air_Temp_FR)     = SinkTyreAirRF;
         LCR_ALIAS(Tyre_Air_Temp_RL)     = SinkTyreAirLR;
         LCR_ALIAS(Tyre_Air_Temp_RR)     = SinkTyreAirRR;
+
+        // Tyre average tread temps — AMS2 / R3E
+        LCR_ALIAS(Tyre_Temp_Avg_FL)     = SinkTyreAvgLF;
+        LCR_ALIAS(Tyre_Temp_Avg_FR)     = SinkTyreAvgRF;
+        LCR_ALIAS(Tyre_Temp_Avg_RL)     = SinkTyreAvgLR;
+        LCR_ALIAS(Tyre_Temp_Avg_RR)     = SinkTyreAvgRR;
 
         // Brake torque — EVO only
         LCR_ALIAS(Brake_Torque_FL)      = SinkBrakeTorqueLF;
@@ -410,8 +423,10 @@ void ResolvedChannelTable::build(ChannelProfile p) {
                 rc.damperAddSample = itD->second;
         }
 
-        // Report aliases with no dispatch sink ONCE each.
-        if (sink == 0) {
+        // Report feedable aliases with no dispatch sink ONCE each. Rows explicitly
+        // annotated "feed":false are catalog-only documentation of channels the sim
+        // publishes; they are intentionally not expected to have a sink.
+        if (sink == 0 && cm.feed) {
             bool alreadyReported = false;
             for (size_t k = 0; k < missingAliases.size(); ++k)
                 if (missingAliases[k] == cm.alias) { alreadyReported = true; break; }
@@ -465,12 +480,19 @@ bool ResolvedChannelTable::validate(const vector<string>& requiredNames, string&
 
     // Aliases present in mapping.json but with no LapStats sink — informational only,
     // never fatal (the table is still usable for every alias that DOES have a sink).
+    // Capped: a profile can legitimately carry hundreds of catalog-only aliases, and the
+    // full list would overflow the summary memo.
     if (!missingAliases.empty()) {
         if (!missingReport.empty()) missingReport += "; ";
         missingReport += "no live dispatch target for aliases: ";
-        for (size_t k = 0; k < missingAliases.size(); ++k) {
+        const size_t kMaxListed = 20;
+        const size_t listed = missingAliases.size() < kMaxListed ? missingAliases.size() : kMaxListed;
+        for (size_t k = 0; k < listed; ++k) {
             if (k != 0) missingReport += ", ";
             missingReport += "'" + missingAliases[k] + "'";
+        }
+        if (missingAliases.size() > listed) {
+            missingReport += " ... and " + std::to_string(missingAliases.size() - listed) + " more";
         }
     }
 

@@ -261,6 +261,12 @@ LapStats averageSelectedLaps(const std::vector<const LapStats*>& selected) {
         averageSummary(average.tyreAirTempLR, lap.tyreAirTempLR);
         averageSummary(average.tyreAirTempRR, lap.tyreAirTempRR);
 
+        // Tyre average tread temps
+        averageSummary(average.tyreAvgTempLF, lap.tyreAvgTempLF);
+        averageSummary(average.tyreAvgTempRF, lap.tyreAvgTempRF);
+        averageSummary(average.tyreAvgTempLR, lap.tyreAvgTempLR);
+        averageSummary(average.tyreAvgTempRR, lap.tyreAvgTempRR);
+
         // Brake torque
         averageSummary(average.brakeTorqueLF, lap.brakeTorqueLF);
         averageSummary(average.brakeTorqueRF, lap.brakeTorqueRF);

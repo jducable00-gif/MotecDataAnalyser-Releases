@@ -86,6 +86,14 @@ $HARNESS = @(
     @{ Name="front_understeer_units"; Exe="test_front_understeer_units.exe";
         Args=@("-I..","-o","test_front_understeer_units.exe", "..\RuleConfig.cpp",
               "test_front_understeer_units.cpp", "rtl.lib") },
+    # P1-5 parity guard: mapping.json LIVE rows vs the LiveChannelResolver dispatch table.
+    # Needs RuleConfig.cpp (loadChannelMappings) + LiveChannelResolver.cpp (build/validate);
+    # reads ..\MotecDataAnalyser.mapping.json relative to scripts\ (the harness cwd).
+    # NOTE the name: anything containing "patch" (e.g. "dispatch") makes the COFF linker
+    # embed requestedExecutionLevel=highestAvailable, so the exe only runs elevated.
+    @{ Name="mapping_sink_parity"; Exe="test_mapping_sink_parity.exe";
+        Args=@("-I..","-o","test_mapping_sink_parity.exe", "..\LiveChannelResolver.cpp",
+              "..\RuleConfig.cpp", "test_mapping_sink_parity.cpp", "rtl.lib") },
     # Stage 2a spec 13.1 acceptance on a real session file. Needs the parser TU set
     # (same as report_json); g_thresholds comes from analyze_motec_setup.cpp.
     @{ Name="corner_realfile";   Exe="test_corner_realfile.exe"; NeedsDataFile=$true; TakesSample=$true;
