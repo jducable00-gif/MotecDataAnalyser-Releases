@@ -310,6 +310,15 @@ is honoured or removed; the mapping contract validates usefully.
   5. Resolve the **160 rows carrying `VERIFY` in `sourceUnit`** (`"kW?"`, `"%?"`,
      `"VERIFY units on first capture"`) against real captures, or downgrade them to a
      tracked list so they stop masquerading as verified metadata.
+     **Done — resolved as a documented inventory, mapping rows deliberately left
+     unchanged.** 160 rows in `sourceUnit` plus 1 in `unit` only
+     (`Steering_Wheel_Angle_Rad`), all in the `PMR` profile; 157 already `feed:false`,
+     and the 4 feedable ones are `Tyre_Air_Temp_FL/FR/RL/RR` (unit uncertainty, not a
+     missing channel — fixable by `factor`/`offset` once a real capture confirms it).
+     No virtual channel can substitute: `parseVirtualAlias()` accepts only
+     `difference_of_averages`, and `Rake` is the only virtual row. `sourceUnit` is
+     parsed and stored but read nowhere, so it is documentation and cannot mislead the
+     runtime. Recorded in [`DATA_MAPPING_SPEC.md`](./DATA_MAPPING_SPEC.md) §4.7.
 - **Test (new harness, this is the important one):** add `mapping_dispatch_parity` to
   `scripts/run_tests.ps1` (harness table lines **44-83**). It loads `mapping.json` via
   `RuleConfig::loadChannelMappings()`, builds `ResolvedChannelTable::build(profile)` for each
@@ -510,19 +519,30 @@ diagnostics" and is materially stale. Correct:
 
 ### P2-7 — Close the test-coverage gaps
 
-Current harnesses (8, [`scripts/run_tests.ps1`](../scripts/run_tests.ps1) table lines **44-83**)
-cover the PMR decoder/feed/socket, report JSON, tablet server, comparison engine and corner
-analysis. `comparison_engine` is genuinely good — it pins confidence-label thresholds and
-gate-A behaviour (`test_comparison_engine.cpp:385-397, 867-868`).
+Current harnesses (19, [`scripts/run_tests.ps1`](../scripts/run_tests.ps1) table)
+cover the PMR decoder/feed/socket, report JSON, tablet server, comparison engine, corner
+analysis, LD bounds, LDX markers, lap boundaries, front-understeer units, section mapping,
+ride-height fallback, mapping/sink parity, JSON encoding, report labels, diagnostic engine,
+release info and real-file corner analysis. `comparison_engine` is genuinely good — it pins
+confidence-label thresholds and gate-A behaviour
+(`test_comparison_engine.cpp:385-397, 867-868`).
 
 **Untested — add harnesses in this order:**
 1. `diagnostic_engine` — the 8 `diag::` detectors (this is exactly where two dead/broken
-   detectors live). Reuse the `comparison_engine` argument set.
+   detectors live). Reuse the `comparison_engine` argument set. **Done.**
 2. `mapping_dispatch_parity` — created in P1-5; the highest-value guard in this plan.
+   **Done, shipped as `mapping_sink_parity`.**
 3. `section_mapping` — `mapAnalysisResultToReportSection` + `buildDiagnosticsSection` output.
-4. `ld_bounds` — truncated-buffer fuzz for `DecodeMotecLd` (P0-3).
+   **Done.**
+4. `ld_bounds` — truncated-buffer fuzz for `DecodeMotecLd` (P0-3). **Done.**
 5. `self_update` — `ReleaseInfo` parsing + digest verification (P0-7). Network calls behind an
-   injectable transport so the harness stays offline.
+   injectable transport so the harness stays offline. **Done, shipped as `release_info`**
+   (64 checks; the name avoids `update`, which the linker treats as an elevation request —
+   see the comment in `run_tests.ps1`). It found two real `ReleaseInfo.cpp` bugs:
+   `versionSegments()` double-pushed its last segment, which ranked a pre-release above the
+   final release of the same number and made the self-update prompt answer "You are up to
+   date" wrongly; `normalizeLineEndings()` collapsed CRLF into a lone CR, which VCL `TMemo`
+   does not split on. Digest verification itself was already covered by `comparison_engine`.
 
 `MotecSetupForm` (all live-capture threading, self-update UI) is a VCL god class — 114
 top-level functions. Do **not** attempt to unit-test it as-is. Extract the pure logic

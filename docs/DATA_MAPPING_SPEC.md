@@ -128,6 +128,42 @@ private:
 };
 ```
 
+### 4.7 Lignes non alimentables et marqueurs `VERIFY` (inventaire P1-5)
+
+Le schéma `channelMappings` accepte un booléen optionnel `feed`. Une ligne
+`"feed": false` est un simple catalogue : son alias est documenté pour le profil,
+mais aucune destination (`sink`) n'existe dans `LiveChannelResolver` et
+`ResolvedChannelTable::build()` ne doit pas la signaler comme manquante.
+Absence de `feed` = alimentable, donc les fichiers existants gardent leur sens.
+
+État mesuré sur `MotecDataAnalyser.mapping.json` (1039 lignes, harnais
+`mapping_sink_parity`, 0 ligne sans destination sur les quatre profils) :
+
+| Marqueur | Lignes | Dont `feed:false` | Dont alimentables |
+|---|---|---|---|
+| `VERIFY` dans `sourceUnit` | 160 | 156 | 4 |
+| `VERIFY` dans `unit` seulement (`Steering_Wheel_Angle_Rad`, PMR) | 1 | 1 | 0 |
+
+Les 161 lignes sont **toutes** dans le profil `PMR`. Aucun autre profil n'en porte.
+
+Les 4 lignes encore alimentables sont `Tyre_Air_Temp_FL/FR/RL/RR`
+(`wheels[N].internalAir`, lignes 641/644/647/650). Leur incertitude porte sur
+l'unité (`sourceUnit: "VERIFY on first capture"`, `unit: "C"`) et non sur
+l'existence du canal : le champ existe dans le paquet UDP `VehicleTelemetry`.
+Elles restent alimentables tant que l'unité n'est pas confirmée sur une capture
+réelle ; si l'unité s'avère être les kelvins ou un écart, la correction se fait
+par `factor`/`offset` sur ces quatre lignes, sans toucher au code.
+
+**Décision : aucune de ces lignes n'est modifiée.** Un canal `VERIFY` n'est pas
+un canal calculable, donc aucun canal virtuel ne peut le fournir :
+`parseVirtualAlias()` n'accepte que l'opération `difference_of_averages`, et
+`Rake` (ligne 476) est la seule ligne virtuelle du fichier. Le champ `sourceUnit`
+est analysé dans `RuleConfig.cpp::loadChannelMappings()`, stocké dans
+`ChannelMapping` (`MotecSetupAnalyzer.h`) et **lu nulle part** : il sert
+uniquement de documentation. Ces marqueurs ne peuvent donc plus « se faire passer
+pour des métadonnées vérifiées » côté exécution ; ils ne trompent qu'un lecteur
+humain, ce que la présente section corrige.
+
 ## 5. Logique de Diagnostic & Recommandations
 
 Une fois les données abstraites via le mapping, elles alimentent la couche d'intelligence du système. Cette couche est composée de deux éléments clés :
