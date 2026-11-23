@@ -127,6 +127,12 @@ $HARNESS = @(
     @{ Name="report_labels";     Exe="test_report_labels.exe";
         Args=@("-I..","-o","test_report_labels.exe", "..\RuleConfig.cpp",
               "test_report_labels.cpp", "rtl.lib") },
+    # P2-7: drives the five diag:: detectors that comparison_engine never fires.
+    # DiagnosticEngine.h / MotecSetupAnalyzer.h are header-only; RuleConfig.cpp
+    # supplies the symptom catalog, so this harness owns g_thresholds.
+    @{ Name="diagnostic_engine"; Exe="test_diagnostic_engine.exe";
+        Args=@("-I..","-o","test_diagnostic_engine.exe", "..\RuleConfig.cpp",
+              "test_diagnostic_engine.cpp", "rtl.lib") },
     # Stage 2a spec 13.1 acceptance on a real session file. Needs the parser TU set
     # (same as report_json); g_thresholds comes from analyze_motec_setup.cpp.
     @{ Name="corner_realfile";   Exe="test_corner_realfile.exe"; NeedsDataFile=$true; TakesSample=$true;
