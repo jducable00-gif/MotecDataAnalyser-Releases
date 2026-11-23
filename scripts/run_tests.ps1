@@ -116,6 +116,17 @@ $HARNESS = @(
     @{ Name="mapping_sink_parity"; Exe="test_mapping_sink_parity.exe";
         Args=@("-I..","-o","test_mapping_sink_parity.exe", "..\LiveChannelResolver.cpp",
               "..\RuleConfig.cpp", "test_mapping_sink_parity.cpp", "rtl.lib") },
+    # P2-6: reportjson::looksLikeUtf8()/toUtf8()/jsonEscape() encoding contract.
+    # ReportJsonWriter.h is header-only and the test only calls inline functions,
+    # so the test TU alone is compiled; this harness owns g_thresholds.
+    @{ Name="json_encoding";     Exe="test_json_encoding.exe";
+        Args=@("-I..","-o","test_json_encoding.exe", "test_json_encoding.cpp", "rtl.lib") },
+    # P2-6: French label coverage over the LIVE rule catalog + AnalysisAlias name table.
+    # RuleConfig.cpp supplies buildDefaults(); ReportLabels.h / MotecSetupAnalyzer.h are
+    # header-only, so this harness owns g_thresholds.
+    @{ Name="report_labels";     Exe="test_report_labels.exe";
+        Args=@("-I..","-o","test_report_labels.exe", "..\RuleConfig.cpp",
+              "test_report_labels.cpp", "rtl.lib") },
     # Stage 2a spec 13.1 acceptance on a real session file. Needs the parser TU set
     # (same as report_json); g_thresholds comes from analyze_motec_setup.cpp.
     @{ Name="corner_realfile";   Exe="test_corner_realfile.exe"; NeedsDataFile=$true; TakesSample=$true;

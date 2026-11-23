@@ -479,6 +479,124 @@ enum class AnalysisAlias {
     TyreAvgTempRR
 };
 
+// --- Human-readable alias names ---------------------------------------------
+// P2-6: the diagnostics block used to print unresolved channels as
+// "alias#<enum ordinal>", which is meaningless to the user. This table is the
+// single source of truth for alias -> display name, in both report languages.
+//
+// The array is indexed by the enum ordinal, so it MUST stay in enum order; the
+// static_assert below fires if an enumerator is added without extending it.
+struct AnalysisAliasName {
+    AnalysisAlias alias;
+    const char* en;
+    const char* fr;
+};
+
+inline const AnalysisAliasName* analysisAliasNames(int& count) {
+    static const AnalysisAliasName kNames[] = {
+        { AnalysisAlias::WaterTemp,                    "Water temperature",        "Température d'eau" },
+        { AnalysisAlias::OilTemp,                      "Oil temperature",          "Température d'huile" },
+        { AnalysisAlias::SteerAngleAvg,                "Steering angle (mean)",    "Angle volant (moyenne)" },
+        { AnalysisAlias::YawRateAvg,                   "Yaw rate (mean)",          "Vitesse de lacet (moyenne)" },
+        { AnalysisAlias::WheelSlipFrontAvg,            "Front wheel slip",         "Patinage avant" },
+        { AnalysisAlias::WheelSlipRearAvg,             "Rear wheel slip",          "Patinage arrière" },
+        { AnalysisAlias::TyrePressFL,                  "Tyre pressure FL",         "Pression pneu FL" },
+        { AnalysisAlias::TyrePressFR,                  "Tyre pressure FR",         "Pression pneu FR" },
+        { AnalysisAlias::TyrePressRL,                  "Tyre pressure RL",         "Pression pneu RL" },
+        { AnalysisAlias::TyrePressRR,                  "Tyre pressure RR",         "Pression pneu RR" },
+        { AnalysisAlias::TyreTempFLInner,              "Tyre temp FL inner",       "T° pneu FL interne" },
+        { AnalysisAlias::TyreTempFLMiddle,             "Tyre temp FL middle",      "T° pneu FL centrale" },
+        { AnalysisAlias::TyreTempFLOuter,              "Tyre temp FL outer",       "T° pneu FL externe" },
+        { AnalysisAlias::TyreTempFRInner,              "Tyre temp FR inner",       "T° pneu FR interne" },
+        { AnalysisAlias::TyreTempFRMiddle,             "Tyre temp FR middle",      "T° pneu FR centrale" },
+        { AnalysisAlias::TyreTempFROuter,              "Tyre temp FR outer",       "T° pneu FR externe" },
+        { AnalysisAlias::TyreTempRLInner,              "Tyre temp RL inner",       "T° pneu RL interne" },
+        { AnalysisAlias::TyreTempRLMiddle,             "Tyre temp RL middle",      "T° pneu RL centrale" },
+        { AnalysisAlias::TyreTempRLOuter,              "Tyre temp RL outer",       "T° pneu RL externe" },
+        { AnalysisAlias::TyreTempRRInner,              "Tyre temp RR inner",       "T° pneu RR interne" },
+        { AnalysisAlias::TyreTempRRMiddle,             "Tyre temp RR middle",      "T° pneu RR centrale" },
+        { AnalysisAlias::TyreTempRROuter,              "Tyre temp RR outer",       "T° pneu RR externe" },
+        { AnalysisAlias::RideHeightFL,                 "Ride height FL",           "Hauteur de caisse FL" },
+        { AnalysisAlias::RideHeightFR,                 "Ride height FR",           "Hauteur de caisse FR" },
+        { AnalysisAlias::RideHeightRL,                 "Ride height RL",           "Hauteur de caisse RL" },
+        { AnalysisAlias::RideHeightRR,                 "Ride height RR",           "Hauteur de caisse RR" },
+        { AnalysisAlias::Rake,                         "Rake",                     "Assiette (rake)" },
+        { AnalysisAlias::SteerYawCorrelation,          "Steer/yaw correlation",    "Corrélation volant/lacet" },
+        { AnalysisAlias::UndersteerIndicatorsEntryPct, "Understeer at entry",      "Sous-virage en entré" },
+        { AnalysisAlias::OversteerIndicatorsExitPct,   "Oversteer at exit",        "Survirage en sortie" },
+        { AnalysisAlias::HandlingSampleCountEntry,     "Corner-entry samples",     "Échantillons d'entré" },
+        { AnalysisAlias::HandlingSampleCountExit,      "Corner-exit samples",      "Échantillons de sortie" },
+        { AnalysisAlias::WheelSlipLF,                  "Wheel slip LF",            "Patinage LF" },
+        { AnalysisAlias::WheelSlipRF,                  "Wheel slip RF",            "Patinage RF" },
+        { AnalysisAlias::WheelSlipLR,                  "Wheel slip LR",            "Patinage LR" },
+        { AnalysisAlias::WheelSlipRR,                  "Wheel slip RR",            "Patinage RR" },
+        { AnalysisAlias::BrakeTorqueFrontAvg,          "Front brake torque",       "Couple de freinage avant" },
+        { AnalysisAlias::BrakeTorqueRearAvg,           "Rear brake torque",        "Couple de freinage arrière" },
+        { AnalysisAlias::BrakeBiasSettingAvg,          "Brake bias setting",       "Répartiteur de freinage" },
+        { AnalysisAlias::TcsActivePct,                 "TCS active",               "Antipatinage actif" },
+        { AnalysisAlias::AbsActivePct,                 "ABS active",               "ABS actif" },
+        { AnalysisAlias::BrakeTempLF,                  "Brake temp LF",            "T° frein LF" },
+        { AnalysisAlias::BrakeTempRF,                  "Brake temp RF",            "T° frein RF" },
+        { AnalysisAlias::BrakeTempLR,                  "Brake temp LR",            "T° frein LR" },
+        { AnalysisAlias::BrakeTempRR,                  "Brake temp RR",            "T° frein RR" },
+        { AnalysisAlias::WheelSpeedFrontAvg,           "Front wheel speed",        "Vitesse roues avant" },
+        { AnalysisAlias::WheelSpeedRearAvg,            "Rear wheel speed",         "Vitesse roues arrière" },
+        { AnalysisAlias::SusTravelMeanLF,              "Suspension travel LF",     "Débattement LF" },
+        { AnalysisAlias::SusTravelMeanRF,              "Suspension travel RF",     "Débattement RF" },
+        { AnalysisAlias::SusTravelMeanLR,              "Suspension travel LR",     "Débattement LR" },
+        { AnalysisAlias::SusTravelMeanRR,              "Suspension travel RR",     "Débattement RR" },
+        { AnalysisAlias::BumpStopEngagementPctLF,      "Bumpstop engagement LF",   "Contact butée LF" },
+        { AnalysisAlias::BumpStopEngagementPctRF,      "Bumpstop engagement RF",   "Contact butée RF" },
+        { AnalysisAlias::BumpStopEngagementPctLR,      "Bumpstop engagement LR",   "Contact butée LR" },
+        { AnalysisAlias::BumpStopEngagementPctRR,      "Bumpstop engagement RR",   "Contact butée RR" },
+        { AnalysisAlias::DamperAsymmetryFront,         "Front damper asymmetry",   "Asymétrie amortisseurs avant" },
+        { AnalysisAlias::DamperAsymmetryRear,          "Rear damper asymmetry",    "Asymétrie amortisseurs arrière" },
+        { AnalysisAlias::DamperHighSpeedShareFront,    "Front high-speed share",   "Part haute vitesse avant" },
+        { AnalysisAlias::DamperHighSpeedShareRear,     "Rear high-speed share",    "Part haute vitesse arrière" },
+        { AnalysisAlias::SuspVelMeanLF,                "Suspension velocity LF",   "Vitesse suspension LF" },
+        { AnalysisAlias::SuspVelMeanRF,                "Suspension velocity RF",   "Vitesse suspension RF" },
+        { AnalysisAlias::SuspVelMeanLR,                "Suspension velocity LR",   "Vitesse suspension LR" },
+        { AnalysisAlias::SuspVelMeanRR,                "Suspension velocity RR",   "Vitesse suspension RR" },
+        { AnalysisAlias::AeroBalanceAvg,               "Aero balance",             "Équilibre aérodynamique" },
+        { AnalysisAlias::LsdTorqueAvg,                 "Differential torque",      "Couple différentiel" },
+        { AnalysisAlias::LatGAvg,                      "Lateral G (mean)",         "Accélération latérale (moyenne)" },
+        { AnalysisAlias::ThrottleAvgPct,               "Throttle (mean)",          "Accélérateur (moyenne)" },
+        { AnalysisAlias::LongGAvg,                     "Longitudinal G (mean)",    "Accélération longitudinale (moyenne)" },
+        { AnalysisAlias::BrakePedalAvgPct,             "Brake pedal (mean)",       "Frein (moyenne)" },
+        { AnalysisAlias::FuelLevelAvg,                 "Fuel level",               "Niveau de carburant" },
+        { AnalysisAlias::TrackTempAvg,                 "Track temperature",        "Température de piste" },
+        { AnalysisAlias::AmbientTempAvg,               "Ambient temperature",      "Température ambiante" },
+        { AnalysisAlias::TyreAirTempLF,                "Tyre air temp LF",         "T° air pneu LF" },
+        { AnalysisAlias::TyreAirTempRF,                "Tyre air temp RF",         "T° air pneu RF" },
+        { AnalysisAlias::TyreAirTempLR,                "Tyre air temp LR",         "T° air pneu LR" },
+        { AnalysisAlias::TyreAirTempRR,                "Tyre air temp RR",         "T° air pneu RR" },
+        { AnalysisAlias::TyreAvgTempLF,                "Tyre tread temp LF",       "T° gomme pneu LF" },
+        { AnalysisAlias::TyreAvgTempRF,                "Tyre tread temp RF",       "T° gomme pneu RF" },
+        { AnalysisAlias::TyreAvgTempLR,                "Tyre tread temp LR",       "T° gomme pneu LR" },
+        { AnalysisAlias::TyreAvgTempRR,                "Tyre tread temp RR",       "T° gomme pneu RR" }
+    };
+    count = static_cast<int>(sizeof(kNames) / sizeof(kNames[0]));
+    return kNames;
+}
+// The table must cover every enumerator exactly once.
+static_assert(static_cast<int>(AnalysisAlias::TyreAvgTempRR) == 79,
+              "AnalysisAlias enum grew: extend analysisAliasNames() in enum order");
+
+// Display name for one alias in the requested report language. Unknown values
+// (e.g. a corrupted ordinal from an older payload) fall back to "alias#<n>" so
+// the report stays readable instead of reading past the table.
+inline std::string analysisAliasName(AnalysisAlias alias, ReportLanguage language) {
+    int count = 0;
+    const AnalysisAliasName* names = analysisAliasNames(count);
+    for (int i = 0; i < count; ++i) {
+        if (names[i].alias == alias)
+            return (language == ReportLanguage::French) ? names[i].fr : names[i].en;
+    }
+    char buf[24];
+    std::snprintf(buf, sizeof(buf), "alias#%d", static_cast<int>(alias));
+    return std::string(buf);
+}
+
 enum class VirtualChannelOperation {
     DifferenceOfAverages
 };

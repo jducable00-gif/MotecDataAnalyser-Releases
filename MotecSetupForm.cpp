@@ -269,6 +269,19 @@ static String liveNameLabel(bool french, bool vehicle)
 		return vehicle ? String(L"V\u00e9hicule : ") : String("Circuit : ");
 	return vehicle ? String("Vehicle: ") : String("Circuit: ");
 }
+
+// Localized live-session status lines (P2-6). These were hardcoded English sitting
+// in the middle of code that already localised its neighbours. The narrow English
+// literal is emitted as CP1252 by bcc32c (this file is UTF-8 with BOM), which is
+// what String() expects, so the em-dash in the English text is safe.
+static String liveMessage(ReportLanguage lang, const char* en, const wchar_t* fr)
+{
+	return (lang == ReportLanguage::French) ? String(fr) : String(en);
+}
+static String liveMessage(const char* en, const wchar_t* fr)
+{
+	return liveMessage(TFormMotecSetup::ReadReportLanguageSetting(), en, fr);
+}
 // PMR UDP port: persisted as [PMR] Port, default 7576 (the game's documented default).
 int ReadPmrPortSetting()
 {
@@ -3311,7 +3324,7 @@ void __fastcall TFormMotecSetup::stopLiveCapture(bool isShuttingDown)
             generateLiveReport();
         else if (!isShuttingDown && liveLaps.empty())
         {
-            MemoSummary->Lines->Add("Live capture stopped. No laps captured.");
+            MemoSummary->Lines->Add(liveMessage("Live capture stopped. No laps captured.", L"Capture en direct arrêtée. Aucun tour capturé."));
 		//StatusBar1->SimpleText = "Live capture stopped";
         }
 
@@ -3397,7 +3410,7 @@ void __fastcall TFormMotecSetup::updateLiveAdaptiveInterval(double simFpsHint)
 
     // Throttle the actual write to LiveTimer->Interval: only apply ~every 15 accepted frames (~4 Hz cadence at 60 fps),
     // and only when it differs from current, so we don't churn a VCL property on every tick. On this same cadence we also
-    // refresh LabelLiveStatus with the live FPS readout (plan Â§6: "surface it in the live status line"). We never touch
+    // refresh LabelLiveStatus with the live FPS readout (plan §6: "surface it in the live status line"). We never touch
     // Font->Color here — connection-state color is owned by connect/reconnect/disconnect handlers.
     if (++liveAdaptiveCounter >= 15) {
         liveAdaptiveCounter = 0;
@@ -3408,11 +3421,11 @@ void __fastcall TFormMotecSetup::updateLiveAdaptiveInterval(double simFpsHint)
         String cap;
         const bool isFrFps = ReadReportLanguageSetting() == ReportLanguage::French;
         if (liveMode == LIVE_EVO && liveEvoFpsAvg > 0)
-            cap = isFrFps ? L"Connect\u00e9 Â· sim " + IntToStr(liveEvoFpsAvg) + L" Hz / lecture " + FormatFloat("0", liveMeasuredHz) + L" Hz"
-                          : "Connected \xc2\xb7 sim " + IntToStr(liveEvoFpsAvg) + " Hz / read " + FormatFloat("0", liveMeasuredHz) + " Hz";
+            cap = isFrFps ? L"Connect\u00e9 \u00b7 sim " + IntToStr(liveEvoFpsAvg) + L" Hz / lecture " + FormatFloat("0", liveMeasuredHz) + L" Hz"
+                          : "Connected \xb7 sim " + IntToStr(liveEvoFpsAvg) + " Hz / read " + FormatFloat("0", liveMeasuredHz) + " Hz";
         else
-            cap = isFrFps ? L"Connect\u00e9 Â· lecture " + (liveMeasuredHz > 0 ? FormatFloat("0", liveMeasuredHz) : L"--") + L" Hz"
-                          : "Connected \xc2\xb7 read " + (liveMeasuredHz > 0 ? FormatFloat("0", liveMeasuredHz) : "--") + " Hz";
+            cap = isFrFps ? L"Connect\u00e9 \u00b7 lecture " + (liveMeasuredHz > 0 ? FormatFloat("0", liveMeasuredHz) : L"--") + L" Hz"
+                          : "Connected \xb7 read " + (liveMeasuredHz > 0 ? FormatFloat("0", liveMeasuredHz) : "--") + " Hz";
         LabelLiveStatus->Caption = cap;   // color stays as set by connect/disconnect handlers
     }
 }
@@ -3510,14 +3523,14 @@ void __fastcall TFormMotecSetup::LiveTimerTimer(TObject *Sender)
     // If we are in AMS2 mode, check if the process is still running.
     // If it's not, the game has closed or crashed.
     if (liveMode == LIVE_AMS2 && !Ams2IsProcessRunning()) {
-        MemoSummary->Lines->Add("Live: connection lost (AMS2 process not found).");
+        MemoSummary->Lines->Add(liveMessage("Live: connection lost (AMS2 process not found).", L"Direct : connexion perdue (processus AMS2 introuvable)."));
         stopLiveCapture();
         return;
     }
 
     // RaceRoom: same guard — if RRRE.exe has closed the shared memory is stale.
     if (liveMode == LIVE_R3E && !R3eIsProcessRunning()) {
-        MemoSummary->Lines->Add("Live: connection lost (RaceRoom process not found).");
+        MemoSummary->Lines->Add(liveMessage("Live: connection lost (RaceRoom process not found).", L"Direct : connexion perdue (processus RaceRoom introuvable)."));
         stopLiveCapture();
         return;
     }
@@ -3604,7 +3617,7 @@ void __fastcall TFormMotecSetup::processLiveFrameR3e(const r3e_shared& frame)
 	// Auto-detect: car left pits with no laps recorded -> new session (same as AMS2).
 	if (onTrack && !liveWasOnTrackR3e && AutoDetectTrackCheckBox != NULL && AutoDetectTrackCheckBox->Checked && !liveLaps.empty()) {
 		resetLiveSession();
-		MemoSummary->Lines->Add("Auto: new session started.");
+		MemoSummary->Lines->Add(liveMessage("Auto: new session started.", L"Auto : nouvelle session démarrée."));
 	}
 
 	// Pit -> track transition with no laps in progress (session start / re-entry).
@@ -3702,7 +3715,7 @@ void __fastcall TFormMotecSetup::processLiveFrameR3e(const r3e_shared& frame)
 			}
 			if (!liveLaps.empty()) {
 				generateLiveReport();
-				MemoSummary->Lines->Add("Race finished — report generated.");
+				MemoSummary->Lines->Add(liveMessage("Race finished - report generated.", L"Course terminée - rapport généré."));
 			}
 			liveRaceEndReportDone = true;   // latch: one final report per session even if the phase persists
 		}
@@ -3734,7 +3747,7 @@ void __fastcall TFormMotecSetup::processLiveFrame(const Ams2SharedMemory& frame)
 	// Auto-detect: if back on track after a completed session, reset for a fresh start
 	if (onTrack && !liveWasOnTrack && AutoDetectTrackCheckBox != NULL && AutoDetectTrackCheckBox->Checked && !liveLaps.empty()) {
 		resetLiveSession();
-		MemoSummary->Lines->Add("Auto: new session started.");
+		MemoSummary->Lines->Add(liveMessage("Auto: new session started.", L"Auto : nouvelle session démarrée."));
 	}
 
 	// 0. Detect pit → track transition: start a new lap if none is currently in progress
@@ -3844,7 +3857,7 @@ void __fastcall TFormMotecSetup::processLiveFrame(const Ams2SharedMemory& frame)
 			}
 			if (!liveLaps.empty()) {
 				generateLiveReport();
-				MemoSummary->Lines->Add("Race finished — report generated.");
+				MemoSummary->Lines->Add(liveMessage("Race finished - report generated.", L"Course terminée - rapport généré."));
 			}
 			liveRaceEndReportDone = true;   // latch: one final report per session even if the state persists
 		}
@@ -3873,7 +3886,7 @@ void __fastcall TFormMotecSetup::processLiveFrameEVO(const SPageFilePhysics& phy
 	// Auto-detect: if back on track after a completed session, reset for a fresh start
 	if (onTrack && !liveWasOnTrack && AutoDetectTrackCheckBox != NULL && AutoDetectTrackCheckBox->Checked && !liveLaps.empty()) {
 		resetLiveSession();
-		MemoSummary->Lines->Add("Auto: new session started.");
+		MemoSummary->Lines->Add(liveMessage("Auto: new session started.", L"Auto : nouvelle session démarrée."));
 	}
 
     // Detect pit → track transition: start a new lap
@@ -3970,7 +3983,7 @@ void __fastcall TFormMotecSetup::processLiveFrameEVO(const SPageFilePhysics& phy
             }
             if (!liveLaps.empty()) {
                 generateLiveReport();
-                MemoSummary->Lines->Add("Race finished — report generated.");
+                MemoSummary->Lines->Add(liveMessage("Race finished - report generated.", L"Course terminée - rapport généré."));
             }
             liveRaceEndReportDone = true;   // latch: one final report per session even if the flag persists
         }
@@ -4091,7 +4104,7 @@ void __fastcall TFormMotecSetup::processLiveFramePmir()
             }
             if (!liveLaps.empty()) {
                 generateLiveReport();
-                MemoSummary->Lines->Add("Race finished — report generated.");
+                MemoSummary->Lines->Add(liveMessage("Race finished - report generated.", L"Course terminée - rapport généré."));
             }
             liveRaceEndReportDone = true;   // latch: one final report per session even if the flag persists
         }
@@ -4312,7 +4325,7 @@ bool TFormMotecSetup::StartTabletServer()
     const String host = (bindAddress == "127.0.0.1") ? bindAddress : getLocalLanIp();
     _tabletAccessUrl = "http://" + host + ":" + IntToStr(_tablet.activePort())
         + "/?token=" + _tabletToken;
-    StatusBar1->SimpleText = "Tablet viewer active — " + _tabletAccessUrl;
+    StatusBar1->SimpleText = liveMessage("Tablet viewer active - ", L"Visionneuse tablette active - ") + _tabletAccessUrl;
     return true;
 }
 
@@ -4349,30 +4362,40 @@ void __fastcall TFormMotecSetup::UpdateReportTabs(const ReportResult& result)
         MemoSummary->Text = formatForMemo(result.at(ReportSection::Summary).content);
     }
 
-    // Plan Â§10a — live collection-rate line appended to the Summary memo so it stays
+    // Plan §10a — live collection-rate line appended to the Summary memo so it stays
     // visible alongside report content while a live session is running.
     if (liveActive && liveFrameCount > 0) {
+        const bool isFrRate = ReadReportLanguageSetting() == ReportLanguage::French;
         const double elapsedSec = ((double)(GetTickCount64() - (__int64)liveSessionStartMs)) / 1000.0;
         String rateLine;
         bool lagWarning = false;
         if (elapsedSec >= 0.5) { // minimum window for a meaningful average
             const double avgHz = (double)liveFrameCount / elapsedSec;
-            rateLine = "Collection rate: " + FormatFloat("0.0", avgHz) + " Hz avg over "
-                + IntToStr((int)liveFrameCount) + " frames / " + IntToStr((int)(elapsedSec + 0.5))
-                + (liveMode == LIVE_EVO ? " s [physics]" : " s");
+            rateLine = String(isFrRate ? L"Taux de collecte : " : L"Collection rate: ")
+                + FormatFloat("0.0", avgHz)
+                + String(isFrRate ? L" Hz en moyenne sur " : L" Hz avg over ")
+                + IntToStr((int)liveFrameCount)
+                + String(isFrRate ? L" images / " : L" frames / ")
+                + IntToStr((int)(elapsedSec + 0.5))
+                + String(liveMode == LIVE_EVO
+                            ? (isFrRate ? L" s [physique]" : L" s [physics]")
+                            : L" s");
             // AC EVO: compare against the sim-reported frame rate; warn on reader lag.
             if (liveMode == LIVE_EVO && liveEvoFpsAvg > 5) {
                 const double ratio = avgHz / (double)liveEvoFpsAvg;
-                rateLine += " | sim gfx " + IntToStr(liveEvoFpsAvg) + " Hz";
+                rateLine += String(isFrRate ? L" | gfx simulation " : L" | sim gfx ")
+                    + IntToStr(liveEvoFpsAvg) + L" Hz";
                 if (ratio < 0.85)
                     lagWarning = true;
             }
         } else {
-            rateLine = "Collection started (" + IntToStr((int)liveFrameCount) + " frames so far).";
+            rateLine = String(isFrRate ? L"Collecte démarrée (" : L"Collection started (")
+                + IntToStr((int)liveFrameCount)
+                + String(isFrRate ? L" images pour l'instant)." : L" frames so far).");
         }
         MemoSummary->Lines->Add(rateLine);
         if (lagWarning)
-            MemoSummary->Lines->Add("Warning: reader lag — consider lowering LiveTimer interval.");
+            MemoSummary->Lines->Add(liveMessage("Warning: reader lag - consider lowering LiveTimer interval.", L"Avertissement : retard du lecteur - réduisez l'intervalle de LiveTimer."));
     }
 
     if (result.count(ReportSection::General)) {

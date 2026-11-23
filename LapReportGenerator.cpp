@@ -1,4 +1,4 @@
-﻿//---------------------------------------------------------------------------
+//---------------------------------------------------------------------------
 // LapReportGenerator.cpp - Rule-only report assembly.
 //---------------------------------------------------------------------------
 
@@ -12,10 +12,15 @@
 
 #include "MotecSetupAnalyzer.h"
 #include "LapReportGenerator.h"
+#include "ReportLabels.h"       // P2-6: French labels for the diagnostic catalog ids
 #include "VehicleDb.h"          // Layer 1: per-vehicle reference data (AMS2)
 #include "DiagnosticEngine.h"   // Phase 3: diagnostic findings + recommendation gate
 
 namespace {
+
+using reportlabels::symptomLabel;
+using reportlabels::causeLabel;
+using reportlabels::adjustmentLabel;
 
 double lapDuration(const LapStats& lap) {
     return lap.endTime - lap.startTime;
@@ -728,19 +733,6 @@ static bool canCategorizeSetting(ChannelProfile profile) {
     return (profile == ChannelProfile::EvoM1);   // AC EVO: full setup space available
 }
 
-// --- Human-readable cause label from snake_case id ---------------------------
-/// Converts e.g. "rear_rebound_too_high" → "Rear rebound too high".
-static std::string humanizeCauseId(const std::string& id) {
-    std::string out;
-    bool capNext = true;
-    for (char c : id) {
-        if (c == '_') { capNext = true; continue; }
-        out += (capNext && c >= 'a' && c <= 'z') ? char(c - 32) : c;   // toupper via ASCII offset
-        capNext = false;
-    }
-    return out;
-}
-
 // --- Render one DiagnosticFinding as a plain-text block ----------------------
 /// Returns the formatted text AND sets `emittedCategoricalRec` to true when the
 /// step-12 gate was fully satisfied (used for hasRecommendation on the section).
@@ -758,7 +750,7 @@ static std::string renderDiagnosticBlock(const DiagnosticFinding& f,
     const RuleSymptom* sym = diag::findSymptom(f.symptomId);
     const char* confLabel  = diagnosticConfidenceLabel(f.confidence);   // "LOW"/"MEDIUM"/"HIGH"
     oss << (fr ? "\n── Diagnostic : " : "\n── Diagnosis: ")
-        << humanizeCauseId(f.symptomId)
+        << symptomLabel(f.symptomId, fr)
         << " [" << confLabel << "]";
 
     // --- When observed -------------------------------------------------------
@@ -780,9 +772,9 @@ static std::string renderDiagnosticBlock(const DiagnosticFinding& f,
         for (const auto& c : f.rankedCauses) {
             char wbuf[32];
             std::snprintf(wbuf, sizeof(wbuf), "%.0f%%", c.weight * 100.0);
-            oss << "  " << rank++ << ". " << humanizeCauseId(c.cause)
+            oss << "  " << rank++ << ". " << causeLabel(c.cause, fr)
                 << (fr ? " (poids " : " (weight ") << wbuf << ")"
-                << " → " << c.adjustment;
+                << " → " << adjustmentLabel(c.adjustment, fr);
             if (!c.direction.empty())
                 oss << " [" << c.direction << "]";
             oss << "\n";
@@ -802,7 +794,7 @@ static std::string renderDiagnosticBlock(const DiagnosticFinding& f,
 
         const CauseEntry& topCause = f.rankedCauses.front();
         oss << "  " << (fr ? "Réglage à tester : " : "Setting to test: ")
-            << humanizeCauseId(topCause.adjustment) << "\n";
+            << adjustmentLabel(topCause.adjustment, fr) << "\n";
 
         if (!topCause.direction.empty()) {
             // Direction label in the report language.
@@ -854,7 +846,7 @@ static std::string renderDiagnosticBlock(const DiagnosticFinding& f,
         if (emittedCategoricalRec && !f.rankedCauses.empty()) {
             const CauseEntry& topCause = f.rankedCauses.front();
             oss << "  " << (fr ? "Confirmer si : " : "Confirm if: ")
-                << humanizeCauseId(topCause.cause)
+                << causeLabel(topCause.cause, fr)
                 << (fr ? " s'améliore après le changement.\n"
                        : " improves after the change.\n");
         }
@@ -866,11 +858,7 @@ static std::string renderDiagnosticBlock(const DiagnosticFinding& f,
         oss << "\n" << (fr ? "Limites :\n  • Canaux manquants : " : "Limitations:\n  • Missing channels: ");
         for (std::size_t i = 0; i < f.missingChannels.size(); ++i) {
             if (i > 0) oss << ", ";
-            // AnalysisAlias → short name via a minimal switch. We don't have an alias→string table,
-            // so we emit the enum ordinal as a stable identifier for traceability.
-            char abuf[16];
-            std::snprintf(abuf, sizeof(abuf), "alias#%d", static_cast<int>(f.missingChannels[i]));
-            oss << abuf;
+            oss << analysisAliasName(f.missingChannels[i], language);
         }
         hasLimitation = true;
     }

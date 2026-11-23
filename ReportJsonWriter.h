@@ -24,15 +24,63 @@ namespace reportjson {
 // Bumped whenever the payload schema changes (plan §3).
 static const int kSchemaVersion = 1;
 
-// BCC on Windows encodes narrow string literals as CP1252. JSON requires UTF-8, so we
-// convert any byte >= 0x80 to its proper multi-byte UTF-8 sequence before escaping.
-inline std::string cp1252ToUtf8(const std::string& s) {
+// True when `s` is a well-formed UTF-8 string (or pure ASCII).
+//
+// Why this exists: the two producers feeding the tablet payload have *different*
+// encodings and both are legitimate.
+//   * Report text (LapReportGenerator / DiagnosticEngine) is built from narrow
+//     literals, which bcc32c transcodes to the ANSI codepage -> CP1252 bytes.
+//   * Live car/track names come straight out of simulator shared memory or UDP
+//     (AMS2 mCarName, R3E track_name, PMR strings) -> genuine UTF-8 bytes.
+// Feeding the UTF-8 ones through the CP1252 converter double-encodes them
+// ("E2 86 92" -> "C3 A2 C2 80 C2 92"), which is what the tablet then showed as
+// mojibake. So: sniff for valid UTF-8 first, and only fall back to CP1252 when
+// the byte stream cannot be UTF-8. CP1252 French text (é = single byte E9, ° = B0)
+// is never valid UTF-8, so the two cases never collide in practice.
+inline bool looksLikeUtf8(const std::string& s) {
+    const std::size_t n = s.size();
+    for (std::size_t i = 0; i < n; ++i) {
+        const unsigned char c = static_cast<unsigned char>(s[i]);
+        if (c < 0x80) continue;                       // ASCII
+        int extra;                                     // continuation bytes expected
+        unsigned char minNext = 0x80, maxNext = 0xBF;  // valid range of the first continuation
+        if (c >= 0xC2 && c <= 0xDF)      extra = 1;
+        else if (c == 0xE0)             { extra = 2; minNext = 0xA0; }
+        else if (c >= 0xE1 && c <= 0xEC) extra = 2;
+        else if (c == 0xED)             { extra = 2; maxNext = 0x9F; }   // exclude surrogates
+        else if (c >= 0xEE && c <= 0xEF) extra = 2;
+        else if (c == 0xF0)             { extra = 3; minNext = 0x90; }
+        else if (c >= 0xF1 && c <= 0xF3) extra = 3;
+        else if (c == 0xF4)             { extra = 3; maxNext = 0x8F; }
+        else return false;   // 0x80..0xC1, 0xF5..0xFF: never a valid UTF-8 lead byte
+        if (i + static_cast<std::size_t>(extra) >= n) return false;
+        for (int k = 1; k <= extra; ++k) {
+            const unsigned char cc = static_cast<unsigned char>(s[i + static_cast<std::size_t>(k)]);
+            const unsigned char lo = (k == 1) ? minNext : static_cast<unsigned char>(0x80);
+            const unsigned char hi = (k == 1) ? maxNext : static_cast<unsigned char>(0xBF);
+            if (cc < lo || cc > hi) return false;
+        }
+        i += static_cast<std::size_t>(extra);
+    }
+    return true;
+}
+
+// JSON requires UTF-8. Already-UTF-8 input (including pure ASCII) passes through
+// untouched; anything else is assumed to be CP1252 (the bcc32c narrow-literal
+// encoding) and converted byte-by-byte.
+inline std::string toUtf8(const std::string& s) {
+    if (looksLikeUtf8(s)) return s;
+
     // Non-trivial mappings for bytes 0x80..0x9F (the rest, 0xA0..0xFF, equal Latin-1).
+    // P2-6: the 0x90 slot (undefined in CP1252) was missing, which shifted every
+    // entry from 0x91 on by one -- 0x97 (em dash) came out as U+02DC and 0x9F read
+    // past the end of the table. Bytes 0x81/0x8D/0x8F/0x90/0x9D are undefined in
+    // CP1252 and are passed through as the matching C1 control, like the CRT does.
     static const unsigned short kExtra[32] = {
-        0x20AC, 0x0081, 0x201A, 0x0191, 0x201E, 0x2026, 0x2020, 0x2021,
-        0x02C6, 0x2030, 0x0160, 0x2039, 0x0152, 0x008D, 0x017D, 0x008F,
-        0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014, 0x02DC,
-        0x2122, 0x0161, 0x203A, 0x0153, 0x009D, 0x017E, 0x0178
+        0x20AC, 0x0081, 0x201A, 0x0191, 0x201E, 0x2026, 0x2020, 0x2021,  // 80..87
+        0x02C6, 0x2030, 0x0160, 0x2039, 0x0152, 0x008D, 0x017D, 0x008F,  // 88..8F
+        0x0090, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014,  // 90..97
+        0x02DC, 0x2122, 0x0161, 0x203A, 0x0153, 0x009D, 0x017E, 0x0178   // 98..9F
     };
     std::string out;
     out.reserve(s.size() * 2); // worst case: every high byte -> 2-3 UTF-8 bytes
@@ -54,7 +102,7 @@ inline std::string cp1252ToUtf8(const std::string& s) {
 }
 
 inline std::string jsonEscape(const std::string& s) {
-    const std::string utf8 = cp1252ToUtf8(s); // ensure valid UTF-8 before escaping
+    const std::string utf8 = toUtf8(s); // ensure valid UTF-8 before escaping
     std::string out;
     out.reserve(utf8.size() + 8);
     for (std::size_t i = 0; i < utf8.size(); ++i) {

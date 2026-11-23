@@ -195,7 +195,7 @@
          Limitations:      No slip-angle channel available; ARB stiffness not exposed by this simulator profile
       ```
     - DFM + header: new `TTabSheet TabDiagnostics` + memo in `MotecSetupForm.dfm/.h`; one more block in `UpdateReportTabs()` using existing `setTabVisible(tab, section)` pattern (tab visible only when content non-empty AND hasRecommendation)
-    - Tablet JSON path (`reportjson::buildReportJson`) gets the Diagnostics section too if non-empty; CP1252→UTF8 conversion already handled by `cp1252ToUtf8()` in ReportJsonWriter.h
+    - Tablet JSON path (`reportjson::buildReportJson`) gets the Diagnostics section too if non-empty; CP1252→UTF8 conversion already handled by `reportjson::toUtf8()` in ReportJsonWriter.h (sniffs for valid UTF-8 first, converts CP1252 otherwise)
     - All user-facing strings via existing `tr()` for EN/FR
 
 ### Acceptance criteria
