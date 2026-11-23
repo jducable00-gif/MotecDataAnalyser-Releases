@@ -99,6 +99,11 @@ $HARNESS = @(
     @{ Name="front_understeer_units"; Exe="test_front_understeer_units.exe";
         Args=@("-I..","-o","test_front_understeer_units.exe", "..\RuleConfig.cpp",
               "test_front_understeer_units.cpp", "rtl.lib") },
+    # P1-12 regression: buildDataProviderFromLap ride-height fallback. The builder is inline in
+    # MotecSetupAnalyzer.h; RuleConfig.cpp is only needed for the mapping.json Rake row in test H.
+    @{ Name="ride_height_fallback"; Exe="test_ride_height_fallback.exe";
+        Args=@("-I..","-o","test_ride_height_fallback.exe", "..\RuleConfig.cpp",
+              "test_ride_height_fallback.cpp", "rtl.lib") },
     # P1-5 parity guard: mapping.json LIVE rows vs the LiveChannelResolver dispatch table.
     # Needs RuleConfig.cpp (loadChannelMappings) + LiveChannelResolver.cpp (build/validate);
     # reads ..\MotecDataAnalyser.mapping.json relative to scripts\ (the harness cwd).

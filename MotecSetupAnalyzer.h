@@ -2142,19 +2142,44 @@ inline DataProvider buildDataProviderFromLap(const LapStats& lap) {
     addSummaryValue(provider, AnalysisAlias::TyreTempRRMiddle, lap.tyreCentreTempRR);
     addSummaryValue(provider, AnalysisAlias::TyreTempRROuter, lap.tyreOuterTempRR);
 
+    // Ride heights. Two layouts share the four aeroHeight slots:
+    //   per-corner (AMS2, R3E, Motec .ld): 0=FL 1=FR 2=RL 3=RR
+    //   axle-only  (AC EVO publishes rideHeight[2]): 0=front axle, 1=rear axle
+    // Whether the rear-corner slots carry data decides which layout a feed uses.
+    // Within the per-corner layout each corner falls back to its own axle mean,
+    // so a feed that omits one sensor still produces a rake instead of nothing,
+    // and stays unset when the whole axle is missing (REMEDIATION_PLAN P1-12).
     const double rideHeightToMm = lap.rideHeightUnit == RideHeightUnit::Centimeters ? 10.0 : 1.0;
-    const bool hasRearWheelHeights = lap.aeroHeight2.count > 0 && lap.aeroHeight3.count > 0;
-    const bool hasAxleHeights = lap.aeroHeight0.count > 0 && lap.aeroHeight1.count > 0;
-    if (hasRearWheelHeights) {
-        provider.setValue(AnalysisAlias::RideHeightFL, lap.aeroHeight0.average() * rideHeightToMm);
-        provider.setValue(AnalysisAlias::RideHeightFR, lap.aeroHeight1.average() * rideHeightToMm);
-        provider.setValue(AnalysisAlias::RideHeightRL, lap.aeroHeight2.average() * rideHeightToMm);
-        provider.setValue(AnalysisAlias::RideHeightRR, lap.aeroHeight3.average() * rideHeightToMm);
-    } else if (hasAxleHeights) {
-        provider.setValue(AnalysisAlias::RideHeightFL, lap.aeroHeight0.average() * rideHeightToMm);
-        provider.setValue(AnalysisAlias::RideHeightFR, lap.aeroHeight0.average() * rideHeightToMm);
-        provider.setValue(AnalysisAlias::RideHeightRL, lap.aeroHeight1.average() * rideHeightToMm);
-        provider.setValue(AnalysisAlias::RideHeightRR, lap.aeroHeight1.average() * rideHeightToMm);
+    const bool rearCornersPublished = lap.aeroHeight2.count > 0 || lap.aeroHeight3.count > 0;
+    if (!rearCornersPublished) {
+        if (lap.aeroHeight0.count > 0) {
+            provider.setValue(AnalysisAlias::RideHeightFL, lap.aeroHeight0.average() * rideHeightToMm);
+            provider.setValue(AnalysisAlias::RideHeightFR, lap.aeroHeight0.average() * rideHeightToMm);
+        }
+        if (lap.aeroHeight1.count > 0) {
+            provider.setValue(AnalysisAlias::RideHeightRL, lap.aeroHeight1.average() * rideHeightToMm);
+            provider.setValue(AnalysisAlias::RideHeightRR, lap.aeroHeight1.average() * rideHeightToMm);
+        }
+    } else {
+        const auto axleMean = [](const StatSummary& left, const StatSummary& right) -> double {
+            double sum = 0.0;
+            std::size_t sides = 0;
+            if (left.count > 0)  { sum += left.average();  ++sides; }
+            if (right.count > 0) { sum += right.average(); ++sides; }
+            return sides > 0 ? sum / static_cast<double>(sides)
+                             : std::numeric_limits<double>::quiet_NaN();
+        };
+        const double frontAxleMean = axleMean(lap.aeroHeight0, lap.aeroHeight1);
+        const double rearAxleMean  = axleMean(lap.aeroHeight2, lap.aeroHeight3);
+        const auto setCorner = [&](AnalysisAlias alias, const StatSummary& own, double axleMeanValue) {
+            const double value = own.count > 0 ? own.average() : axleMeanValue;
+            if (std::isfinite(value))
+                provider.setValue(alias, value * rideHeightToMm);
+        };
+        setCorner(AnalysisAlias::RideHeightFL, lap.aeroHeight0, frontAxleMean);
+        setCorner(AnalysisAlias::RideHeightFR, lap.aeroHeight1, frontAxleMean);
+        setCorner(AnalysisAlias::RideHeightRL, lap.aeroHeight2, rearAxleMean);
+        setCorner(AnalysisAlias::RideHeightRR, lap.aeroHeight3, rearAxleMean);
     }
 
     // --- Handling evidence (Phase 0) ---
