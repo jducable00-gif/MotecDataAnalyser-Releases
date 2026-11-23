@@ -720,6 +720,10 @@ static ValidationCoverage checkValidationChannels(const RuleSymptom* sym,
 /// Gate condition (c): can we name a specific setting for this profile?
 /// AC EVO has a full setup menu → true. AMS2 / PMR have no mapping.json entries
 /// for the relevant parameters → false, emit "run comparative A/B test" only.
+/// P1-7: this stays a deliberate restriction, but buildDiagnosticsSection() now
+/// states it in the report instead of leaving it as an unexplained downgrade.
+/// Extend this predicate per profile only once the setup channels that gate-A
+/// causes point at are actually mapped for that profile in mapping.json.
 static bool canCategorizeSetting(ChannelProfile profile) {
     return (profile == ChannelProfile::EvoM1);   // AC EVO: full setup space available
 }
@@ -906,6 +910,24 @@ static std::string buildDiagnosticsSection(const std::vector<DiagnosticFinding>&
     }
 
     (void)anyCategoricalRec;   // hasRecommendation is set by the caller via a separate pass.
+
+    // P1-7: canCategorizeSetting() is EvoM1-only, so on AMS2 / PMR / R3E every finding
+    // silently falls back to "run comparative A/B test". State the restriction once,
+    // up front, so it does not read as if the user's own data was too weak.
+    if (!canCategorizeSetting(profile)) {
+        const bool fr = (language == ReportLanguage::French);
+        std::string note;
+        note += fr
+            ? "Conseil de réglage catégorique indisponible pour ce profil de canaux.\n"
+              "Seul le profil AC EVO expose l'ensemble des paramètres de réglage nécessaires ;\n"
+              "pour les autres profils, seules les causes classées et un essai comparatif A/B\n"
+              "sont proposés."
+            : "Categorical setup advice is not available for this channel profile.\n"
+              "Only the AC EVO profile maps the full setup parameter set; for other profiles\n"
+              "the report offers ranked causes and a comparative A/B test only.";
+        out = note + "\n" + out;
+    }
+
     return out;
 }
 
