@@ -6,6 +6,15 @@ full deep code survey. Three iterations: **P0** (silent feature loss + memory un
 
 **Baseline commit:** `ae01298` — *fix(corner): segment corners by |latG| peaks, not threshold crossings*
 
+> **Status (as of the last commit on `advanced`):** **all P0, P1 and P2 tasks are complete.**
+> 36 commits since the baseline, one per task (a few tasks landed as two commits where a fix
+> and its harness were separable). `scripts\build.ps1` prints `BUILD OK`; `scripts\run_tests.ps1`
+> reports **19/19** harnesses passing. Deviations from the plan are recorded inline in each task
+> section — notably P1-5 step 5 (resolved as a documented inventory, mapping rows left
+> unchanged), P2-2 (the orphans were untracked, so deleted from disk, not `git rm`'d), P2-3
+> (the three docs were restored rather than deleted) and P2-7 (harness names shipped as
+> `mapping_sink_parity` and `release_info`, not `mapping_dispatch_parity` / `self_update`).
+
 > **Before you start:** the working tree at survey time was **dirty** (modified `HttpServer.cpp/.h`,
 > `LdEncoder.cpp/.h`, `MotecSetupAnalyzer.h`, `README.md`, `RaceRoomLiveCapture.cpp`,
 > `SessionRecorder.cpp`; deleted `docs/IMPLEMENTATION_PLAN_DIAGNOSTIC_ENGINE.md`,
@@ -441,6 +450,10 @@ Already correctly ignored (do not re-add): `Win32/`, `__history/`, `__recovery/`
 `test_track_segmentation`, `test_xgb_spike`. Confirm each is genuinely orphaned
 (`git ls-files scripts`) then `git rm` them.
 
+**Done.** All ten were untracked (`git ls-files scripts/test_*.exe` was empty — P2-1's
+`scripts/*.exe` rule already covered them) and had no `.cpp`, so they were deleted from disk
+rather than `git rm`'d. Re-check: no `scripts/test_*.exe` without a matching `.cpp` remains.
+
 ### P2-3 — Commit or restore the three deleted docs
 
 `docs/IMPLEMENTATION_PLAN_DIAGNOSTIC_ENGINE.md`,
@@ -448,6 +461,11 @@ Already correctly ignored (do not re-add): `Win32/`, `__history/`, `__recovery/`
 `docs/specification_agent_diagnostic_multisignal_setup.md` are deleted but uncommitted.
 Decide explicitly; if deleted because they are superseded, say so in the commit message and
 point to the replacement.
+
+**Done — restored, not deleted.** All three are tracked and present. They are the design notes
+behind the `diag::` layer and the ACEVO suspension agent spec, still referenced by live code
+comments; deleting uncommitted work that had never been reviewed was not justified.
+`agents.md` §12 now links the first.
 
 ### P2-4 — Rewrite `agents.md`
 
