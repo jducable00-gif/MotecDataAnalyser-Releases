@@ -133,6 +133,13 @@ $HARNESS = @(
     @{ Name="diagnostic_engine"; Exe="test_diagnostic_engine.exe";
         Args=@("-I..","-o","test_diagnostic_engine.exe", "..\RuleConfig.cpp",
               "test_diagnostic_engine.cpp", "rtl.lib") },
+    # P2-7: self-update decision logic -- version compare, update gate, asset pick,
+    # digest propagation. RuleConfig.cpp supplies JsonParser; no network is used.
+    # NB: do NOT put "update"/"install"/"setup"/"patch" in the exe name -- the linker
+    # embeds requestedExecutionLevel=highestAvailable and the harness silently fails unelevated.
+    @{ Name="release_info";      Exe="test_release_info.exe";
+        Args=@("-I..","-o","test_release_info.exe", "..\ReleaseInfo.cpp", "..\RuleConfig.cpp",
+              "test_release_info.cpp", "rtl.lib","vcl.lib","cp32mt.lib","winhttp.lib","rtle.lib") },
     # Stage 2a spec 13.1 acceptance on a real session file. Needs the parser TU set
     # (same as report_json); g_thresholds comes from analyze_motec_setup.cpp.
     @{ Name="corner_realfile";   Exe="test_corner_realfile.exe"; NeedsDataFile=$true; TakesSample=$true;
