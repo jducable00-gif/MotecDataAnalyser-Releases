@@ -24,7 +24,8 @@ public:
     void setToken(const std::string& token);
     std::string token() const;
 
-    // 32 hex chars from the OS CSPRNG. Called once per app session.
+    // 32 hex chars from the OS CSPRNG. Called once, when [WebServer] Token is
+    // still empty; the caller stores the result so it is reused from then on.
     static std::string generateToken();
 
     // Live status frame: car/track/lap meta only, no report sections.

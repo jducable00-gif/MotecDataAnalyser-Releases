@@ -398,6 +398,39 @@ void SaveWebServerAllowRemote(bool allow)
 	}
 }
 
+// P1-6 follow-up: the access token is persisted so a tablet bookmark survives
+// restarting the app. Only a 32-character hex string is accepted back — a
+// hand-mangled INI value must fall through to a fresh token rather than lock
+// every client out with a secret nobody knows.
+String ReadWebServerToken()
+{
+	TIniFile* settings = new TIniFile(SettingsFilePath());
+	try {
+		String value = settings->ReadString("WebServer", "Token", "").Trim();
+		if (value.Length() != 32)
+			return String();
+		for (int i = 1; i <= value.Length(); ++i) {
+			const wchar_t c = value[i];
+			const bool hex = (c >= L'0' && c <= L'9') || (c >= L'a' && c <= L'f') || (c >= L'A' && c <= L'F');
+			if (!hex)
+				return String();
+		}
+		return value.LowerCase();
+	} __finally {
+		delete settings;
+	}
+}
+
+void SaveWebServerToken(const String& token)
+{
+	TIniFile* settings = new TIniFile(SettingsFilePath());
+	try {
+		settings->WriteString("WebServer", "Token", token);
+	} __finally {
+		delete settings;
+	}
+}
+
 // Main window geometry: persisted as [Window] Left/Top/Width/Height so the app
 // reopens at its previous size and on the same monitor in multi-screen setups.
 void SaveWindowGeometry(TForm* form)
@@ -4296,15 +4329,19 @@ void TFormMotecSetup::ApplyWebServerSettings()
 
 // Reads the [WebServer] INI block, configures the server (bind address, LAN opt-in,
 // session token) and starts it. Returns false on failure; _tablet.lastError() says why.
-// The token is generated once per app session and reused across restarts so an open
-// tablet page keeps working when the port changes.
+// The token comes from [WebServer] Token and is generated (then stored) on first use,
+// so a bookmarked tablet URL survives a port change, an app restart and a reboot.
 bool TFormMotecSetup::StartTabletServer()
 {
     if (_tabletToken.IsEmpty()) {
-        std::string generated = TabletPublisher::generateToken();
-        if (generated.empty())
-            return false;   // CSPRNG unavailable — fail closed rather than serve unauthenticated
-        _tabletToken = generated.c_str();
+        _tabletToken = ReadWebServerToken();
+        if (_tabletToken.IsEmpty()) {
+            std::string generated = TabletPublisher::generateToken();
+            if (generated.empty())
+            	return false;   // CSPRNG unavailable — fail closed rather than serve unauthenticated
+            _tabletToken = generated.c_str();
+            SaveWebServerToken(_tabletToken);
+        }
     }
 
     const String bindAddress = ReadWebServerBindAddress();

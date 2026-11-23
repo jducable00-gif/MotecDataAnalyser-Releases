@@ -76,7 +76,7 @@ Source file (CSV / LD-LDX) / Live capture (AMS2, AC EVO, PMR UDP, RaceRoom)
 
 | File | Purpose | Loaded by |
 |------|---------|-----------|
-| `MotecDataAnalyser.ini` | UI options: ReportLanguage, ChannelProfile, LastFolder; `[ReleaseInfo]` update cache + declined tags | on start / on change |
+| `MotecDataAnalyser.ini` | UI options: ReportLanguage, ChannelProfile, LastFolder; `[WebServer]` tablet viewer port / bind / LAN opt-in / access token; `[ReleaseInfo]` update cache + declined tags | on start / on change |
 | `MotecDataAnalyser.thresholds.ini` | Numeric thresholds (`g_thresholds`), `[SymptomWeights]` overrides, `[Diagnostic]` detector constants, `[CornerSegmentation]` block; auto-created if missing | at startup -> **restart required** after edits |
 | `MotecDataAnalyser.rules.json` *(optional)* | Custom symptoms / aliases / weights (JSON). Fallback: `buildDefaults()` in code | at startup, before thresholds |
 | `MotecDataAnalyser.mapping.json` | Channel alias mappings per profile (EVOM1, AMS2, PMR, R3E) + virtual channels (Rake) | at startup, after rules |
@@ -238,12 +238,19 @@ The **adaptive** `LiveTimer->Interval` is clamped to **2-33 ms** and written at 
 
 - Default port **8765** (`TabletPublisher(int defaultPort = 8765)`); `setPort()` applies on the
   next start while stopped.
-- Bound to **loopback only**, and every report route requires a per-session token (P1-6).
+- Bound to **loopback by default**; every report route requires a token (P1-6). LAN exposure is
+  an explicit opt-in (`[WebServer] AllowRemote` + `BindAddress=0.0.0.0`, checkbox *Allow LAN
+  access*), and the server refuses a non-loopback bind unless that opt-in is set.
 - Routes: `GET /` and `GET /index.html` -> the self-contained HTML page (`TabletReportPage.h`,
   no CDN); `GET /api/report` -> the stored JSON payload from `ReportJsonWriter.h`
   (always 200; initial state is an empty document).
 - Auth: token accepted from the `token` query parameter **or** the `X-Report-Token` header.
   An empty configured token serves **nothing** (`tokenMatches()` returns false).
+- The token is **persistent**: generated on first start and written to `[WebServer] Token`, then
+  read back (`ReadWebServerToken()` / `SaveWebServerToken()` in `MotecSetupForm.cpp`), so a
+  bookmarked tablet URL survives a port change, an app restart and a reboot. Only a 32-character
+  hex value is accepted back; anything else is discarded and a fresh token is generated, so a
+  hand-edited INI cannot lock every client out with a secret nobody knows.
 - `TabletPublisher` owns the server lifecycle and was extracted from `MotecSetupForm.cpp` so it
   is unit-testable without VCL (harness `tablet_server`).
 
@@ -292,7 +299,7 @@ The **adaptive** `LiveTimer->Interval` is clamped to **2-33 ms** and written at 
 | `LdEncoder.h/.cpp` | Writes MoTeC-compatible binary `.ld` files + XML `.ldx` beacon companions; layout is the inverse of `DecodeMotecLd()` |
 | `SessionRecorder.h/.cpp` | In-memory buffer of high-frequency live samples for LD export; active only while the "Generate MoTeC File" toggle is on |
 | `ReportJsonWriter.h` | Header-only JSON dumper for the tablet payload. No VCL — pure `std::string` I/O so it is unit-testable standalone |
-| `HttpServer.h/.cpp` | Minimal embedded Winsock GET-only server for the tablet viewer: loopback bind, per-session token, `/`, `/index.html`, `/api/report` |
+| `HttpServer.h/.cpp` | Minimal embedded Winsock GET-only server for the tablet viewer: loopback bind, token auth, `/`, `/index.html`, `/api/report` |
 | `TabletPublisher.h/.cpp` | Server lifecycle + payload publishing (live status frame, full averaged-lap report), extracted from `MotecSetupForm.cpp` for testability |
 | `TabletReportPage.h` | Self-contained mobile-first HTML document served at `GET /` (no external CDN/framework) |
 | `ReleaseInfo.h/.cpp` | GitHub release feed: `AppRelease`, `compareVersions`, `isUpdateAvailable`, `parseLatestReleaseJson`, `extractSha256FromReleaseBody`, `computeFileSha256` / `fileMatchesSha256`, `fetchLatestReleaseSync` / `fetchLatestReleasesAsync` / `takePendingRelease`, `markJustUpdated` / `wasJustUpdated`, `downloadReleaseAsset`, `ReleaseInfoLog`. `ReleaseInfo.h` `#pragma comment`s `winhttp` and `bcrypt` |
