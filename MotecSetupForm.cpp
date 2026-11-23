@@ -4359,10 +4359,16 @@ bool TFormMotecSetup::StartTabletServer()
 
     // Loopback binds must not advertise the LAN address — that reads as "reachable
     // from the tablet" when it is not.
-    const String host = (bindAddress == "127.0.0.1") ? bindAddress : getLocalLanIp();
+    const bool lanBound = (bindAddress != "127.0.0.1");
+    const String host = lanBound ? getLocalLanIp() : bindAddress;
     _tabletAccessUrl = "http://" + host + ":" + IntToStr(_tablet.activePort())
         + "/?token=" + _tabletToken;
-    StatusBar1->SimpleText = liveMessage("Tablet viewer active - ", L"Visionneuse tablette active - ") + _tabletAccessUrl;
+    const String scope = lanBound
+        ? liveMessage("Tablet viewer active (reachable from your network) - ",
+                      L"Visionneuse tablette active (accessible depuis votre réseau) - ")
+        : liveMessage("Tablet viewer active (this PC only) - ",
+                      L"Visionneuse tablette active (ce PC uniquement) - ");
+    StatusBar1->SimpleText = scope + _tabletAccessUrl;
     return true;
 }
 

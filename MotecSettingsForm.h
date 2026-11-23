@@ -121,6 +121,7 @@ __published:
     TCheckBox *ChkWebServerLan;
     TLabel *LblWebToken;
     TLabel *LblWebHint;
+    TLabel *LblWebScope;
 
     // Diagnostics Tab: diagnostic-engine thresholds (REMEDIATION_PLAN P1-3)
     TTabSheet *TabDiagnostics;
