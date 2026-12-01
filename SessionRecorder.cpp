@@ -24,6 +24,21 @@ void SessionRecorder::clear() {
     m_channels.clear();
     m_indexByName.clear();
     m_beacons.clear();
+    m_hasTimeOrigin = false;
+    m_timeOriginSeconds = 0.0;
+}
+
+void SessionRecorder::recordBeacon(double timeSeconds) {
+    if (!m_enabled || !std::isfinite(timeSeconds))
+        return;
+
+    if (!m_hasTimeOrigin) {
+        m_timeOriginSeconds = timeSeconds;
+        m_hasTimeOrigin = true;
+    }
+
+    const double elapsedUs = (timeSeconds - m_timeOriginSeconds) * 1000000.0;
+    m_beacons.push_back(static_cast<int64_t>(elapsedUs > 0.0 ? elapsedUs : 0.0));
 }
 
 bool SessionRecorder::hasSamples() const {
@@ -49,7 +64,12 @@ SessionRecorder::ChannelEntry* SessionRecorder::findOrCreate(const std::string& 
 void SessionRecorder::feed(const LiveChannel::ResolvedChannelTable& table,
                            const std::unordered_map<std::string, double>& raw,
                            double timeSeconds) {
-    if (!m_enabled || raw.empty()) return;
+    if (!m_enabled || raw.empty() || !std::isfinite(timeSeconds)) return;
+
+    if (!m_hasTimeOrigin) {
+        m_timeOriginSeconds = timeSeconds;
+        m_hasTimeOrigin = true;
+    }
 
     for (size_t i = 0; i < table.channels.size(); ++i) {
         const LiveChannel::ResolvedChannel& rc = table.channels[i];

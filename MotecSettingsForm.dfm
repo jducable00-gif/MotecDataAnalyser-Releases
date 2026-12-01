@@ -112,8 +112,8 @@ object FormMotecSettings: TFormMotecSettings
         Left = 21
         Top = 397
         Width = 552
-        Height = 46
-        Caption = 'Live MoTeC File Export'
+        Height = 68
+        Caption = 'Live Export & Diagnostics'
         TabOrder = 3
         object ChkGenerateMoTeCFile: TCheckBox
           Left = 12
@@ -122,6 +122,15 @@ object FormMotecSettings: TFormMotecSettings
           Height = 17
           Caption = 'Record a .ldx file during live capture (full session)'
           TabOrder = 0
+        end
+        object ChkMomLog: TCheckBox
+          Left = 12
+          Top = 40
+          Width = 530
+          Height = 17
+          Caption = 'Write diagnostics to mom.log beside the executable'
+          TabOrder = 1
+          OnClick = ChkMomLogClick
         end
       end
     end

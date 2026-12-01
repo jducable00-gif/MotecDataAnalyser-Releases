@@ -1,5 +1,5 @@
 //---------------------------------------------------------------------------
-// test_ldx_markers.cpp - Regression harness for ReadBeaconMarkers() (P1-9).
+// test_ldx_markers.cpp - Regression harness for LDX beacon read/write behavior.
 //
 // The old scan did xml.find("Time=\"") over the whole document and divided
 // every hit by 1e6. It worked only because <Marker> happened to be the sole
@@ -9,17 +9,22 @@
 //
 // Build (from scripts\):
 //   call "C:\Program Files (x86)\Embarcadero\Studio\23.0\bin\rsvars.bat"
-//   bcc32c -I.. -o test_ldx_markers.exe ..\MotecToCSV.cpp test_ldx_markers.cpp rtl.lib cp32mt.lib rtle.lib
+//   bcc32c -I.. -o test_ldx_markers.exe ..\MotecToCSV.cpp ..\LdEncoder.cpp test_ldx_markers.cpp rtl.lib cp32mt.lib rtle.lib
 //
 // Usage:  test_ldx_markers        (no arguments, no sample files needed)
 //---------------------------------------------------------------------------
 
 #include <cmath>
+#include <algorithm>
 #include <cstdio>
+#include <fstream>
+#include <iterator>
 #include <string>
 #include <vector>
 
+#include "LdEncoder.h"
 #include "MotecToCSV.h"
+#include "SessionRecorder.h"
 
 static int g_checks = 0;
 static int g_failures = 0;
@@ -77,6 +82,92 @@ std::string wrap(const std::string& markers, const std::string& groupName = "Bea
 bool nearTime(const std::vector<double>& v, size_t index, double expected)
 {
     return index < v.size() && std::abs(v[index] - expected) < 1e-6;
+}
+
+unsigned long readU32(const std::vector<unsigned char>& bytes, size_t offset)
+{
+    if (offset + 4 > bytes.size())
+        return 0;
+    return static_cast<unsigned long>(bytes[offset]) |
+           (static_cast<unsigned long>(bytes[offset + 1]) << 8) |
+           (static_cast<unsigned long>(bytes[offset + 2]) << 16) |
+           (static_cast<unsigned long>(bytes[offset + 3]) << 24);
+}
+
+std::string readField(const std::vector<unsigned char>& bytes, size_t offset, size_t length)
+{
+    if (offset >= bytes.size())
+        return std::string();
+    const size_t end = std::min(bytes.size(), offset + length);
+    std::string value;
+    for (size_t i = offset; i < end && bytes[i] != 0; ++i)
+        value.push_back(static_cast<char>(bytes[i]));
+    return value;
+}
+
+void testLdWriterUsesAdlLayout()
+{
+    const std::string path = "ld_encoder_roundtrip.ld";
+    LdExportOptions options;
+    options.driverName = "Test Driver";
+    options.vehicleName = "Test Car";
+    options.trackName = "Test Track";
+
+    LdChannelData rpm;
+    rpm.name = "Engine RPM";
+    rpm.unit = "rpm";
+    rpm.frequencyHz = 20;
+    rpm.values = { 1000.0f, 2500.0f, 5000.0f };
+    LdChannelData speed;
+    speed.name = "Vehicle_Speed";
+    speed.unit = "km/h";
+    speed.frequencyHz = 10;
+    speed.values = { 0.0f, 72.5f };
+    const std::vector<LdChannelData> channels = { rpm, speed };
+
+    CHECK(WriteLdFile(path, options, channels));
+    std::ifstream input(path.c_str(), std::ios::binary);
+    const std::vector<unsigned char> bytes(
+        (std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
+    CHECK(bytes.size() > 0xB64);
+    CHECK(readU32(bytes, 0) == 0x40);
+    CHECK(readU32(bytes, 8) == 0xB64);
+    CHECK(readU32(bytes, 0x24) == 0x6E2);
+    CHECK(readU32(bytes, 0x5DE) == 0x00D20822);
+    CHECK(readField(bytes, 0x9E, 64) == options.driverName);
+    CHECK(readField(bytes, 0xDE, 64) == options.vehicleName);
+    CHECK(readField(bytes, 0x15E, 64) == options.trackName);
+
+    const size_t first = 0xB64;
+    const size_t second = first + 124;
+    CHECK(readU32(bytes, first) == 0);
+    CHECK(readU32(bytes, first + 4) == second);
+    CHECK(readU32(bytes, first + 8) == readU32(bytes, 12));
+    CHECK(readU32(bytes, first + 12) == rpm.values.size());
+    CHECK(bytes[first + 18] == 7 && bytes[first + 19] == 0);
+    CHECK(bytes[first + 20] == 4 && bytes[first + 21] == 0);
+    CHECK(bytes[first + 22] == rpm.frequencyHz && bytes[first + 23] == 0);
+    CHECK(readU32(bytes, second) == first);
+    CHECK(readU32(bytes, second + 4) == 0);
+    CHECK(readField(bytes, first + 32, 32) == rpm.name);
+    CHECK(readField(bytes, first + 72, 12) == rpm.unit);
+
+    std::vector<MotecColumnInfo> decoded;
+    std::vector<double> markers;
+    std::string error;
+    CHECK(DecodeMotecLd(path, decoded, markers, error));
+    CHECK(decoded.size() == channels.size());
+    CHECK(decoded.size() == 2 && decoded[0].name == rpm.name);
+    CHECK(decoded.size() == 2 && decoded[1].name == speed.name);
+    CHECK(decoded.size() == 2 && decoded[0].frequency == rpm.frequencyHz);
+    CHECK(decoded.size() == 2 && decoded[1].frequency == speed.frequencyHz);
+    CHECK(decoded.size() == 2 && decoded[0].values.size() == 3 &&
+          nearTime(decoded[0].values, 2, 5000.0));
+    CHECK(decoded.size() == 2 && decoded[1].values.size() == 2 &&
+          nearTime(decoded[1].values, 1, 72.5));
+
+    input.close();
+    std::remove(path.c_str());
 }
 
 // 1. The real corpus layout must keep working unchanged.
@@ -190,10 +281,41 @@ void testMissingFileIsEmpty()
     CHECK(ReadBeaconMarkers("ldx_m_absent.ld").empty());
 }
 
+void testWriterRoundTripsBeaconTimes()
+{
+    const std::string path = "ldx_m_writer.ldx";
+    const std::vector<int64_t> times = { 0, 90000000, 185000000 };
+    CHECK(WriteLdxBeacons(path, times));
+
+    const std::vector<double> markers = ReadBeaconMarkers("ldx_m_writer.ld");
+    CHECK(markers.size() == times.size());
+    CHECK(nearTime(markers, 0, 0.0));
+    CHECK(nearTime(markers, 1, 90.0));
+    CHECK(nearTime(markers, 2, 185.0));
+    std::remove(path.c_str());
+}
+
+void testRecorderStoresSessionRelativeMicroseconds()
+{
+    SessionRecorder recorder;
+    recorder.enable();
+    recorder.recordBeacon(500.0);
+    recorder.recordBeacon(590.0);
+
+    CHECK(recorder.beacons().size() == 2);
+    CHECK(recorder.beacons()[0] == 0);
+    CHECK(recorder.beacons()[1] == 90000000);
+
+    recorder.disable();
+    recorder.recordBeacon(680.0);
+    CHECK(recorder.beacons().empty());
+}
+
 } // namespace
 
 int main()
 {
+    testLdWriterUsesAdlLayout();
     testRealCorpusLayout();
     testIgnoresForeignTimeAttribute();
     testAnchorsOnBeaconGroupOrClass();
@@ -202,6 +324,8 @@ int main()
     testRejectsImplausibleValues();
     testRejectsImplausibleGaps();
     testMissingFileIsEmpty();
+    testWriterRoundTripsBeaconTimes();
+    testRecorderStoresSessionRelativeMicroseconds();
 
     std::printf("ldx_markers: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

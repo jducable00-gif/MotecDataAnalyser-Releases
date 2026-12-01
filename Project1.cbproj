@@ -208,11 +208,11 @@
         <CppCompile Include="analyze_motec_setup.cpp">
             <BuildOrder>3</BuildOrder>
         </CppCompile>
-        <None Include="CornerIdentity.h">
-            <BuildOrder>44</BuildOrder>
-        </None>
         <None Include="CornerAnalysis.h">
             <BuildOrder>42</BuildOrder>
+        </None>
+        <None Include="CornerIdentity.h">
+            <BuildOrder>44</BuildOrder>
         </None>
         <None Include="CornerSegmenter.h">
             <BuildOrder>43</BuildOrder>
@@ -357,8 +357,8 @@
         <None Include="VehicleDbRow.h">
             <BuildOrder>28</BuildOrder>
         </None>
-        <FormResources Include="MotecSetupForm.dfm"/>
         <FormResources Include="MotecSettingsForm.dfm"/>
+        <FormResources Include="MotecSetupForm.dfm"/>
         <BuildConfiguration Include="Base">
             <Key>Base</Key>
         </BuildConfiguration>

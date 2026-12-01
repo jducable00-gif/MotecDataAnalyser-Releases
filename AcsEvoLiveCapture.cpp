@@ -302,7 +302,7 @@ bool AcsEvoOpenSharedMemory(std::string& errorMessage)
 // ============================================================================
 // Frame-sync change-detection for AC EVO (plan §5). One last-processed token per
 // page; -1 means "no frame processed yet" so the first real read always counts as
-// new. Reset to -1 on connect / session reset via AcsEvoResetFrameTracking().
+// new. Reset to -1 on connect via AcsEvoResetFrameTracking().
 // ============================================================================
 
 static int s_lastPhysPacket = -1;   // last-processed physics packetId (-1 = none)
@@ -313,7 +313,7 @@ static int s_lastGfxPacket  = -1;   // last-processed graphics packetId (-1 = no
 // AcsEvoSetPlausibilityCheck() if false-positives appear on exotic content; the snapshot below holds
 // the last *accepted* physics frame's guard fields for comparison.
 static bool             s_plausibilityEnabled = true;  // flag guarding the cross-check (plan §5)
-static SPageFilePhysics s_lastPhys{};                  // zeroed on connect/reset
+static SPageFilePhysics s_lastPhys{};                  // zeroed on connect
 static bool             s_haveLastPhys    = false;     // no accepted physics frame yet
 static unsigned long    s_plausibilityRejects = 0;     // diagnostic: suspected torn frames skipped
 

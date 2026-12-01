@@ -38,6 +38,7 @@ __published:
     TLabel *LblPrereleaseHint;         // [General] aide sous la case pre-release
     TGroupBox *GroupGenerateMoTeCFile;
     TCheckBox *ChkGenerateMoTeCFile;
+    TCheckBox *ChkMomLog;
 
     // Tyre Tab
     TGroupBox *GroupTyrePressure;
@@ -214,6 +215,7 @@ __published:
     void __fastcall EditPmrBindAddressLeave(TObject *Sender);
     // DFM-referenced handler (VCL streaming): live MoTeC-file export toggle on the General tab.
     void __fastcall ChkGenerateMoTeCFileClick(TObject *Sender);
+    void __fastcall ChkMomLogClick(TObject *Sender);
 
 private:
     bool pmrAddrShowingPlaceholder = false;  // true while the gray "127.0.0.1" hint stands for an empty value

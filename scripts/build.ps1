@@ -1,7 +1,7 @@
 # =============================================================================
 #  MotecDataAnalyser - build.ps1 (Development plan, Step 3)
 # -----------------------------------------------------------------------------
-#  Compiles the C++ Builder 12 project (Clang / VCL, Win32 Debug) from the
+#  Compiles the C++ Builder 12 project (Clang / VCL, Win64x Debug) from the
 #  command line. Wraps rsvars.bat + msbuild and can clean the output folder
 #  before compiling.
 #
@@ -10,9 +10,10 @@
 #        non-ASCII bytes would be misdecoded and break string parsing.
 #
 #  Usage :
-#      .\build.ps1                 # normal build (Debug / Win32), incremental
+#      .\build.ps1                 # normal build (Debug / Win64x), incremental
 #      .\build.ps1 -Clean          # also deletes objects/exe BEFORE compiling
 #      .\build.ps1 -Config Release # another configuration, if available
+#      .\build.ps1 -Platform Win32 # optional 32-bit build
 #
 #  Prerequisite: Embarcadero RAD Studio / C++ Builder 12 installed in the
 #  default folder. If it lives elsewhere, adjust $StudioRoot below.
@@ -22,8 +23,8 @@ param(
     [switch]$Clean,
     [ValidateSet('Debug','Release')]
     [string]$Config = 'Debug',
-    [ValidateSet('Win32','Win64')]
-    [string]$Platform = 'Win32'
+    [ValidateSet('Win32','Win64','Win64x')]
+    [string]$Platform = 'Win64x'
 )
 
 $ErrorActionPreference = 'Stop'

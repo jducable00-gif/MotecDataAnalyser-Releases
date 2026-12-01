@@ -92,9 +92,11 @@ Pour éviter la recompilation à chaque modification de channel, le mapping doit
 }
 ```
 
-The application loads `channelMappings` from `MotecDataAnalyser.mapping.json` beside the executable or from its `config` subfolder. Each entry is keyed by application alias, profile, and source (`MOTEC` or `LIVE`); the source channel is converted with `value * factor + offset`. Entries with the same key replace earlier entries. This file is separate from `MotecDataAnalyser.rules.json`, which configures diagnostic rules and legacy channel-name aliases.
+The application loads `channelMappings` from `MotecDataAnalyser.mapping.json` beside the executable or from its `config` subfolder. This is the authoritative source for normalized channel names, profile/source mappings, and linear unit conversions; there is no built-in mapping fallback. If the file is missing, invalid, or empty, startup stops rather than silently analyzing partial data. Each entry is keyed by application alias, profile, and source (`MOTEC` or `LIVE`); the source channel is converted with `value * factor + offset`. Entries with the same key replace earlier entries.
 
-The checked-in mapping inventory covers all unique channel names listed in `AMS2_channels.md` and `AC_EVO_channels.md`. Live entries use fields present in the corresponding shared-memory headers; channels without a direct live equivalent have no fabricated live mapping. Flag bitfields are exposed as raw bitmasks and require a later virtual/bitfield calculation step.
+Live acquisition still needs a small adapter per simulator to decode its shared-memory layout and publish raw values under the channel names used by this JSON. After that boundary, channels are resolved through the common table-driven feed and analysis consumes normalized `LapStats`, not simulator fields. This file is separate from `MotecDataAnalyser.rules.json` and the thresholds INI, which configure diagnostic rules and numeric thresholds rather than channel data.
+
+The checked-in mapping inventory covers channel names exposed by the supported profiles. Live entries correspond to fields in the relevant shared-memory headers; channels without a direct live equivalent have no fabricated live mapping. Non-linear transformations that the mapping schema cannot express (for example decoding a bitfield) remain in the acquisition adapter.
 
 Raw and virtual entries share the same `channelMappings` array. Raw entries may use `type: "raw"` (omitted `type` is treated as raw for compatibility); virtual entries use `type: "virtual"`. `Rake` uses the `difference_of_averages` operation: it averages `Ride_Height_FL`/`Ride_Height_FR` and subtracts the average of `Ride_Height_RL`/`Ride_Height_RR`. The provider returns no value if any required input is missing. Evo Live exposes front/rear axle heights, so the LapStats bridge supplies each axle value to its two corresponding corner aliases.
 
@@ -199,6 +201,6 @@ void RecommendationEngine::analyze(const DataProvider& data) {
 
 ## 6. Avantages de cette approche
 1. **Lisibilité** : Le code d'analyse utilise `Engine_RPM` au lieu de variables cryptiques comme `mRpm`.
-2. **Flexibilité** : L'ajout d'un nouveau simulateur se résume à l'ajout d'une colonne dans la table de mapping.
+2. **Flexibilité** : Un nouvel adaptateur d'acquisition publie les canaux bruts; leurs alias et conversions sont déclarés dans la table de mapping, sans introduire de logique spécifique au simulateur dans l'analyse.
 3. **Robustesse** : Les erreurs de conversion d'unités sont centralisées et traitées une seule fois à l'entrée des données.
 4. **Intelligence Découplée** : La logique métier (les règles) est séparée de la technique (le mapping), permettant de modifier les seuils ou les causes sans toucher au code d'acquisition.

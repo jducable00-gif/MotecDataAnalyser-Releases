@@ -77,9 +77,9 @@ $HARNESS = @(
         Args=@("-I..","-o","test_ld_bounds.exe", "..\MotecToCSV.cpp", "test_ld_bounds.cpp",
               "rtl.lib","cp32mt.lib","rtle.lib") },
     # P1-9 regression: synthetic .ldx documents exercising the beacon-marker
-    # anchoring and plausibility gates in ReadBeaconMarkers. MotecToCSV.cpp only.
+    # anchoring and plausibility gates in ReadBeaconMarkers, plus writer roundtrip.
     @{ Name="ldx_markers";       Exe="test_ldx_markers.exe";
-        Args=@("-I..","-o","test_ldx_markers.exe", "..\MotecToCSV.cpp", "test_ldx_markers.cpp",
+        Args=@("-I..","-o","test_ldx_markers.exe", "..\MotecToCSV.cpp", "..\LdEncoder.cpp", "..\SessionRecorder.cpp", "test_ldx_markers.cpp",
               "rtl.lib","cp32mt.lib","rtle.lib") },
     # P1-8 regression: channel-based lap-boundary fallback in parseMotecLd when no
     # .ldx marker file is present. Builds synthetic LD files, so it needs the full

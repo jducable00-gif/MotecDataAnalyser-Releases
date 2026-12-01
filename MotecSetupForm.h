@@ -21,6 +21,7 @@
 #include <Vcl.ComCtrls.hpp>
 #include <Vcl.WinXCtrls.hpp>
 #include <Vcl.ExtCtrls.hpp>
+#include <deque>
 #include "Ams2LiveCapture.h"
 #include "AcsEvoLiveCapture.h"
 #include "PmrLiveCapture.h"
@@ -152,6 +153,8 @@ public:
 
     // Enable/disable the MoTeC .ld export recorder (driven by settings form General tab).
     void ApplyGenerateMoTecFileSetting(bool on);
+    // Enable/disable timestamped application diagnostics in exe-relative mom.log.
+    void ApplyMomLogSetting(bool on);
 
     static ReportLanguage ReadReportLanguageSetting();
     bool __fastcall AnalyzeSelectedLdFile(const std::string& filePath, std::string& errorMessage);
@@ -163,9 +166,9 @@ public:
     void __fastcall processLiveFramePmir();
     void __fastcall processLiveFrameR3e(const r3e_shared& frame);
 
-    // Frame-sync adaptive poll interval + FPS surfacing (plan ??6). Call once per accepted NewFrame.
-    // simFpsHint: authoritative sim-reported fps when available (>0), else 0 to use measured arrival rate only.
-    void __fastcall updateLiveAdaptiveInterval(double simFpsHint);
+    // Frame-sync adaptive poll interval + FPS surfacing (plan ??6). Call once per UI-drained NewFrame.
+    // simFpsHint: authoritative sim-reported fps when available (>0), else 0 to use measured capture rate.
+    void __fastcall updateLiveAdaptiveInterval(double simFpsHint, double frameTimestampMs = 0.0);
 
     // packetId jump diagnostic (AC EVO): reset tokens/counters on connect + session reset; call once per accepted NewFrame with each page's token.
     void resetEvoPacketJumpTracking();
@@ -306,11 +309,13 @@ void __fastcall pushLiveStatusToTablet(const std::string& vehicleName,
         // SPageFilePhysics has NSDMIs ??? non-trivial default ctor, so the union's implicit
         // default constructor is deleted (bcc32c: "variant field 'evo' has a non-trivial
         // default constructor"). A user-provided body suppresses that rule. Both capture
-        // branches assign every member before push_back, so an empty body is safe ??? we just
-        // need the type to be default-constructible for std::vector's reallocation/copy path.
+        // branches assign every member before queuing, so an empty body is safe.
         CapturedFrame() {}
     };
-    std::vector<CapturedFrame> frameBuffer; // Queue of frames to be processed by UI thread
+    std::deque<CapturedFrame> frameBuffer; // Queue of frames to be processed by UI thread
+    std::atomic<__int64> liveDroppedFrames{0};
+    __int64 liveCapturedFrameCount = 0; // Protected by frameMutex; accepted frames queued by capture thread
+    double liveCaptureStartMs = 0.0;    // Protected by frameMutex; timestamp of the first accepted frame
 
     LiveMode liveMode = LIVE_AMS2;
     bool liveLapInProgress = false;
@@ -349,16 +354,15 @@ void __fastcall pushLiveStatusToTablet(const std::string& vehicleName,
     int lastSessionPhaseR3e   = -1;   // R3E session_phase (GARAGE=1..GREEN=5/CHECKERED=6/-1 N/A) ??? race-end transition tracker
     int lastCompletedLapsR3e = -1;     // previous player.completed_laps (RaceRoom lap boundary); -1 = none yet
     bool liveWasOnTrackR3e = false;   // pit->track transition detection for RaceRoom + FPS display (plan ??6) ---
-    double    liveLastNewFrameMs   = 0.0; // GetTickCount64() ms of last accepted NewFrame (for Hz measurement); 0 = none yet
-    double    liveMeasuredHz       = 0.0; // EMA-smoothed capture rate in frames/sec (alpha=0.1)
+    double    liveLastNewFrameMs   = 0.0; // Producer timestamp of the last drained NewFrame (for capture-rate EMA); 0 = none yet
+    double    liveMeasuredHz       = 0.0; // EMA-smoothed producer capture rate in frames/sec (alpha=0.1)
     int32_t   liveEvoFpsAvg        = 0;   // last-seen AC EVO player_fps_avg for status display / comparison
     int       liveAdaptiveCounter  = 0;   // accepted-frame counter used to throttle interval updates (~every 64 frames)
     std::atomic<__int64> liveEvoTornReads{0}; // diagnostic: frames discarded due to torn reads. Written by captureThreadFunc, read by the UI.
 
-    // The counters below (liveMeasuredHz, liveEvoFpsAvg, liveAdaptiveCounter, the packetId
-    // jump tracking and the live session counters) are touched only from the UI thread —
-    // LiveTimerTimer / updateLiveAdaptiveInterval drain the frame queue there. liveEvoTornReads
-    // above is the sole cross-thread counter.
+    // liveMeasuredHz, liveEvoFpsAvg, liveAdaptiveCounter, packetId jumps, and processed-session
+    // counters are UI-thread-only. Capture counters are protected by frameMutex; the atomic
+    // drop/torn-read counters can be read from either thread.
     // --- packetId jump diagnostic (AC EVO): a token advancing by >1 between two ACCEPTED reads means at least one sim write was overwritten before we sampled it (= missed frame on our side). Steady +1 steps prove the reader keeps up and any slowness is in the sim. Messages throttled to 1/s; counters feed the session summary line.
     int       liveEvoLastPhysId    = -1;   // last accepted physics packetId (-1 = none yet this connection)
     int       liveEvoLastGfxId     = -1;   // last accepted graphics packetId
@@ -366,9 +370,9 @@ void __fastcall pushLiveStatusToTablet(const std::string& vehicleName,
     __int64   liveEvoGfxJumps      = 0;    // total missed graphics writes since connect/reset
     double    liveEvoJumpMsgMs     = 0.0;  // GetTickCount64() ms of last jump message (throttle)
 
-    // --- Live session counters (plan ??10a: "Collection rate" summary line) ---
-    __int64   liveFrameCount       = 0;     // total accepted NewFrames since the current collection started
-    double    liveSessionStartMs   = 0.0;   // GetTickCount64() ms when this collection's first frame was seen (for "over S s"); 0 = none yet
+    // --- Live session counters ---
+    __int64   liveFrameCount       = 0;     // total NewFrames drained/processed by the UI
+    double    liveSessionStartMs   = 0.0;   // GetTickCount64() ms when UI processing started; 0 = none yet
 
     // --- Tablet Report Server (Phase B) ---
     TabletPublisher _tablet{8765};        // tablet report server state + payload publishing (default 8765, INI overrides)

@@ -7,7 +7,7 @@ Extend the existing live telemetry capture system to not only calculate lap stat
 The current system captures raw data from simulators via `LiveCapture` classes, resolves them through a mapping table into `LapStats`, and generates reports. To support LD/LDX export:
 1. **Data Accumulation**: Instead of only keeping the latest lap stats, we must buffer high-frequency samples for all mapped channels during the session.
 2. **Binary Encoding**: Implement an encoder that reverses the logic found in `MotecToCSV.cpp` to write binary blocks and headers.
-3. **File Organization**: Save files into profile-specific subfolders (e.g., `/Exports/AMS2/`, `/Exports/PMR/`).
+3. **File Organization**: Save files under the game, vehicle, and track (e.g., `/MoTec/AMS2/Ferrari F40 LM/Red Bull RingGP/`).
 
 ## Detailed Technical Steps
 
@@ -51,15 +51,17 @@ For each channel in the `SessionRecorder` buffers, create a block:
 Write the `std::vector<double>` values using the specified `EntrySize`. If Type is not 7 (Float), multiply by $10^{\text{decimalShift}}$ and cast to integer before writing.
 
 ### 3. LDX XML Generation
-The `.ldx` file must be a valid XML containing beacon markers for lap transitions:
-- **Format**: `<Beacons><Beacon Time="[timestamp_in_microseconds]" /></Beacons>`
-- **Source**: Use the timestamps recorded during `FeedLapFromTable` when a new lap is detected.
+The `.ldx` file contains MoTeC beacon markers at lap boundaries:
+- **Format**: a `MarkerGroup` named `Beacons` containing `Marker` elements with `ClassName="BCN"` and `Time` in microseconds.
+- **Time base**: session-relative elapsed time from the first recorded sample or beacon, using the same high-resolution monotonic clock as the live sample feed.
+- **Source**: record a beacon when the live capture detects the initial lap start and subsequent lap boundaries.
 
 ### 4. Export Trigger & File System
 The export should trigger when `LapReportGenerator` is called while in Live Mode:
-- **Path Logic**: Root folder `/Exports/`.
-- **Subfolders**: Create subdirectories based on the active `ChannelProfile` (e.g., `/Exports/AMS2/`).
-- **Naming Convention**: `[Vehicle]_[Track]_[SessionType]_YYYYMMDD_HHMM.ld` and `.ldx`.
+- **Path Logic**: Root folder `/MoTec/`.
+- **Subfolders**: Create `<Game>/<Vehicle>/<Track>` directories (e.g., `/MoTec/AMS2/Ferrari F40 LM/Red Bull RingGP/`).
+- **Naming Convention**: `[Vehicle]_[Track]_DDMMYYYY_HHMM.ld` and `.ldx`.
+- **Diagnostics**: when enabled in **Settings → General**, append timestamped startup, live-capture, file-analysis, and export outcomes/failures to `mom.log` beside the executable. Do not log per-frame telemetry; keep the status bar to a concise outcome.
 
 ### 4. Integration with UI (`MotecSetupForm`)
 - Add a checkbox or toggle in the main UI (MotecSetupForm) labeled **"Generate MoTeC File"**. 

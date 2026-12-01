@@ -27,9 +27,8 @@ enum class FrameReadStatus { NoNewData, TornRetry, NewFrame };
 //   NoNewData -> nothing new since the last processed frame; do not re-process.
 FrameReadStatus Ams2ReadFrame(Ams2SharedMemory& out);
 
-// Reset change-detection state so the first real frame after (re)connect or a
-// session reset is treated as NewFrame again. Call on connect and on any path
-// that resets the live session.
+// Reset change-detection state when opening the shared-memory source, before its
+// capture thread starts.
 void Ams2ResetFrameTracking();
 
 // Unmap and close the shared memory handle.

@@ -12,6 +12,7 @@ Reports can be generated in **English** or **Français**. Channel names are norm
 On first run the app creates its settings file next to itself:
 - `MotecDataAnalyser.ini` — last folders + UI options (language, profile, full-report).
 - `MotecDataAnalyser.thresholds.ini` — all analysis thresholds (created with defaults if missing).
+- `mom.log` — optional timestamped diagnostics beside the executable (enable in **Settings → General**).
 
 ---
 
@@ -41,6 +42,7 @@ These UI controls save themselves to `MotecDataAnalyser.ini` — no restart need
 | **Profile** | Evo / AMS2 / PMR | Channel profile: *Evo*/*AMS2* select the name-normalization tables for file imports; *Pmr* is live-capture only (PMR UDP). |
 | **Language** | English / Français | Report language (all report strings are localized). |
 | **Full Report** | on/off | Toggles the extended sections of the written-out report. |
+| **Diagnostic log** | on/off | Appends startup, live-capture, analysis, and export diagnostics to `mom.log` beside the executable. No per-frame telemetry is logged. |
 
 ---
 
@@ -174,8 +176,8 @@ Copy it to one of those locations and rename without `.example`. If no rules fil
 ## Building from source (developers)
 
 ```powershell
-.\scripts\build.ps1         # incremental Debug/Win32 build -> BUILD OK on success
-.\scripts\build.ps1 -Clean  # wipe Win32\Debug first, then rebuild
+.\scripts\build.ps1         # incremental Debug/Win64x (Windows 64-bit Modern) build
+.\scripts\build.ps1 -Clean  # wipe Win64x\Debug first, then rebuild
 .\scripts\package.ps1       # produce MotecDataAnalyser_Portable\ after a successful build
 ```
 

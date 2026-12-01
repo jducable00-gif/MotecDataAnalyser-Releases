@@ -13,6 +13,7 @@
 
 #include <cctype>          // isdigit (versionSegments)
 #include <cstring>         // strlen (extractSha256FromReleaseBody)
+#include <memory>
 #include <vector>
 
 namespace {
@@ -459,61 +460,99 @@ bool fetchLatestReleaseSync(const std::string& owner, const std::string& repo,
 // Statiques de portée fichier -> vivent toute la durée du processus ; un thread
 // détaché ne peut donc jamais référencer de mémoire libérée (aucun objet VCL).
 namespace {
+    struct ReleaseWave {
+        explicit ReleaseWave(std::size_t repoCount)
+            : results(repoCount), workersLeft(static_cast<int>(repoCount)) {}
+
+        std::vector<AppRelease> results;
+        std::atomic<int> workersLeft;
+    };
+
     std::mutex          g_releaseMutex;      // protège uniquement les variables ci-dessous (jamais de VCL)
     AppRelease          g_best{};            // meilleur release de la dernière vague (merge multi-repos)
     bool                g_hasPending = false;// true si un résultat attend la form (takePendingRelease)
+    std::shared_ptr<ReleaseWave> g_currentWave;
 
-    // --- Etat de la "vague" en cours : 1 appel fetchLatestReleasesAsync() = 1 vague, 1 slot par repo.
-    std::atomic<int>        g_waveSeq{0};      // incrémenté à chaque nouvelle vague ; les workers d'une vague remplacée s'ignorent
-    std::vector<AppRelease> g_waveResults;     // sous mutex, indexé sur l'ordre de repos[] au lancement (index = priorité)
-    std::atomic<int>        g_workersLeft{0};  // décompte atomique : un repo en échec ne bloque pas les autres
-
-    int startWave(const int repoCount) {
-        const int seq = g_waveSeq.fetch_add(1) + 1;   // séquence d'abord (sans lock), puis état sous mutex -> aucun worker n'existe encore, pas de course possible sur la création
-        std::lock_guard<std::mutex> lk(g_releaseMutex);   // remplace proprement une vague précédente non récupérée / en cours
+    std::shared_ptr<ReleaseWave> startWave(const std::size_t repoCount) {
+        std::shared_ptr<ReleaseWave> wave = std::make_shared<ReleaseWave>(repoCount);
+        std::lock_guard<std::mutex> lk(g_releaseMutex);
         g_hasPending = false;
         g_best = AppRelease{};
-        g_waveResults.assign(repoCount, AppRelease{});
-        return seq;
+        g_currentWave = wave;
+        return wave;
     }
 
-    void mergeWaveResults() {
-        std::lock_guard<std::mutex> lk(g_releaseMutex);   // appelé par le dernier worker terminé (décompte atomique) -> fusion sous mutex
+    void mergeWaveResults(const std::vector<AppRelease>& results) {
         AppRelease best{}; bool haveInstallable = false;
-        for (const auto& r : g_waveResults) {             // la release INSTALLABLE la plus récente gagne ; à version égale, l'ordre des feeds tranchera (pre-release d'abord pour un testeur)
+        for (const auto& r : results) {
             if (!r.empty() && isUpdateAvailable(r)) {
                 if (!haveInstallable || compareVersions(best.tagName, r.tagName) < 0) { best = r; haveInstallable = true; }
             }
         }
-        if (!haveInstallable)                             // aucun installable -> on garde quand même la première trouvée (la form affichera "à jour")
-            for (const auto& r : g_waveResults) { if (!r.empty()) { best = r; break; } }
+        if (!haveInstallable)
+            for (const auto& r : results) { if (!r.empty()) { best = r; break; } }
         g_best = std::move(best);
-        g_hasPending = !g_best.empty();   // vague totalement en échec -> pas de pending (comportement identique à l'ancien mono-repo)
+        g_hasPending = !g_best.empty();
+    }
+
+    void completeWaveWorker(const std::shared_ptr<ReleaseWave>& wave) {
+        if (wave->workersLeft.fetch_sub(1, std::memory_order_acq_rel) != 1)
+            return;
+
+        std::lock_guard<std::mutex> lk(g_releaseMutex);
+        if (g_currentWave != wave)
+            return;
+        mergeWaveResults(wave->results);
     }
 }
 
 void fetchLatestReleasesAsync(const std::string& owner, const std::vector<std::string>& repos) {
     if (owner.empty() || repos.empty()) return;
 
-    // Un thread détaché par dépôt : ne touche QUE l'état global du module ci-dessus. Si la form est détruite pendant le fetch
-    // (ex: fermeture de l'app), aucun pointeur vers un objet VCL n'est référencé -> pas d'UAF, pas de crash au shutdown.
-    const int seq = startWave(static_cast<int>(repos.size()));
-    g_workersLeft.store(static_cast<int>(repos.size()));   // AVANT tout spawn : les workers ne peuvent pas décompter avant ce store
+    // Each wave owns its result slots and completion count, so replaced workers
+    // cannot write into or decrement the active wave's state.
+    const std::shared_ptr<ReleaseWave> wave = startWave(repos.size());
 
     for (int i = 0; i < static_cast<int>(repos.size()); ++i) {
-        const std::string repo = repos[i];                 // copie par valeur dans la lambda -> safe sur thread détaché
+        const std::string repo = repos[i];
+        std::thread worker;
         try {
-            std::thread([owner, repo, i, seq]() mutable {
+            worker = std::thread([owner, repo, i, wave]() mutable {
                 AppRelease rel;
-                const bool ok = fetchLatestReleaseSync(owner, repo, rel);   // échec réseau / pas de release : slot vide -> ne bloque personne
+                bool ok = false;
+                try {
+                    ok = fetchLatestReleaseSync(owner, repo, rel);
+                } catch (const std::exception& e) {
+                    ReleaseInfoLog((std::string("release fetch worker exception: ") + e.what()).c_str());
+                } catch (...) {
+                    ReleaseInfoLog("release fetch worker exception: unknown error");
+                }
 
-                if (ok && seq == g_waveSeq.load())    // vague remplacée entre-temps ? résultat obsolète, on l'abandonne sans toucher à la nouvelle
-                    { std::lock_guard<std::mutex> lk(g_releaseMutex); g_waveResults[i] = std::move(rel); }
+                if (ok)
+                    wave->results[static_cast<std::size_t>(i)] = std::move(rel);
+                completeWaveWorker(wave);
+            });
+        } catch (const std::exception& e) {
+            ReleaseInfoLog((std::string("release fetch worker creation failed: ") + e.what()).c_str());
+            completeWaveWorker(wave);
+            continue;
+        } catch (...) {
+            ReleaseInfoLog("release fetch worker creation failed: unknown error");
+            completeWaveWorker(wave);
+            continue;
+        }
 
-                if (g_workersLeft.fetch_sub(1) > 1) return;   // décompte TOUJOURS exécuté (même worker obsolète/échec), sinon la fusion n'arriverait jamais
-                mergeWaveResults();                            // "moi" suis le dernier : publication de g_best/g_hasPending sous mutex
-            }).detach();
-        } catch (...) { /* thread creation failed (ressources) : ce repo est ignoré, la vague continue sans lui */ }
+        try {
+            worker.detach();
+        } catch (const std::exception& e) {
+            ReleaseInfoLog((std::string("release fetch worker detach failed: ") + e.what()).c_str());
+            if (worker.joinable())
+                worker.join();
+        } catch (...) {
+            ReleaseInfoLog("release fetch worker detach failed: unknown error");
+            if (worker.joinable())
+                worker.join();
+        }
     }
 }
 

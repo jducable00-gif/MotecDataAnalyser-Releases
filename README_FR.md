@@ -12,6 +12,7 @@ Les rapports peuvent être générés en **Anglais** ou en **Français**. Les no
 Lors du premier lancement, l'application crée son fichier de paramètres à côté d'elle :
 - `MotecDataAnalyser.ini` — derniers dossiers + options UI (langue, profil, rapport complet).
 - `MotecDataAnalyser.thresholds.ini` — tous les seuils d'analyse (créé avec les valeurs par défaut s'il est absent).
+- `mom.log` — diagnostics horodatés optionnels à côté de l'exécutable (à activer dans **Réglages → Général**).
 
 ---
 
@@ -42,6 +43,7 @@ Ces contrôles UI s'enregistrent eux-mêmes dans `MotecDataAnalyser.ini` — auc
 | **Profile** | Evo / AMS2 / PMR | Profil de canal : *Evo*/*AMS2* sélectionnent la table de normalisation des noms de canaux pour l'import ; *Pmr* est réservé à la capture en direct (PMR UDP). |
 | **Language** | English / Français | Langue du rapport (toutes les chaînes de caractères sont localisées). |
 | **Full Report** | on/off | Active ou désactive les sections étendues du rapport écrit. |
+| **Journal de diagnostic** | on/off | Ajoute les diagnostics de démarrage, capture live, analyse et export dans `mom.log`, à côté de l'exécutable. Aucune télémétrie par image n'est enregistrée. |
 
 ---
 
@@ -175,8 +177,8 @@ Copiez-le dans l'un de ces emplacements et renommez-le sans `.example`. Si aucun
 ## Compilation depuis les sources (développeurs)
 
 ```powershell
-.\scripts\build.ps1         # build incrémental Debug/Win32 -> BUILD OK en cas de succès
-.\scripts\build.ps1 -Clean  # efface Win32\Debug d'abord, puis reconstruit
+.\scripts\build.ps1         # build incrémental Debug/Win64x (Windows 64-bit Modern)
+.\scripts\build.ps1 -Clean  # efface Win64x\Debug d'abord, puis reconstruit
 .\scripts\package.ps1       # produit MotecDataAnalyser_Portable\ après un build réussi
 ```
 

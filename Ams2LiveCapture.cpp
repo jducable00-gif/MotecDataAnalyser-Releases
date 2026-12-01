@@ -24,8 +24,7 @@ static HANDLE g_hMapFile = NULL;
 static void*  g_pSharedMem = NULL;
 
 // Last mSequenceNumber we actually processed. A read is "new" only when the
-// current even sequence differs from this value. Reset to 0 on connect /
-// session reset so the first real frame after (re)connect always counts as new.
+// current even sequence differs from this value. Reset to 0 on connect.
 static unsigned int s_lastProcessedSeq = 0;
 
 void Ams2ResetFrameTracking() { s_lastProcessedSeq = 0; }

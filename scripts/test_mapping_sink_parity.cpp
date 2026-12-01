@@ -199,6 +199,62 @@ int main() {
         CHECK(lap.tyreCentreTempLF.count == 0);
     }
 
+    // ---------------------------------------------------------------------
+    // E. RaceRoom's tyre, brake, pressure, and engine-temperature values must
+    //    reach the same normalized LapStats sinks through the JSON table.
+    // ---------------------------------------------------------------------
+    {
+        ResolvedChannelTable table;
+        table.build(ChannelProfile::R3e);
+
+        LapStats lap;
+        std::unordered_map<std::string, double> raw;
+        for (int i = 0; i < 4; ++i) {
+            raw["tire_pressure[" + std::to_string(i) + "]"] = 200.0 + i;
+            raw["brake_temp[" + std::to_string(i) + "]"] = 300.0 + i;
+            raw["tireAvgTemp[" + std::to_string(i) + "]"] = 80.0 + i;
+            for (int pos = 0; pos < 3; ++pos)
+                raw["tireTemp" + std::to_string(i * 3 + pos)] = 70.0 + i * 3 + pos;
+        }
+        raw["engine_temp"] = 95.0;
+        raw["engine_oil_temp"] = 110.0;
+
+        LiveChannel::FeedLapFromTable(lap, raw, table, 0.0);
+
+        StatSummary* pressure[4] = { &lap.pressureLF, &lap.pressureRF, &lap.pressureLR, &lap.pressureRR };
+        StatSummary* brake[4] = { &lap.brakeTempLF, &lap.brakeTempRF, &lap.brakeTempLR, &lap.brakeTempRR };
+        StatSummary* avgTyre[4] = {
+            &lap.tyreAvgTempLF, &lap.tyreAvgTempRF, &lap.tyreAvgTempLR, &lap.tyreAvgTempRR
+        };
+        StatSummary* inner[4] = {
+            &lap.tyreInnerTempLF, &lap.tyreInnerTempRF, &lap.tyreInnerTempLR, &lap.tyreInnerTempRR
+        };
+        StatSummary* middle[4] = {
+            &lap.tyreCentreTempLF, &lap.tyreCentreTempRF, &lap.tyreCentreTempLR, &lap.tyreCentreTempRR
+        };
+        StatSummary* outer[4] = {
+            &lap.tyreOuterTempLF, &lap.tyreOuterTempRF, &lap.tyreOuterTempLR, &lap.tyreOuterTempRR
+        };
+        for (int i = 0; i < 4; ++i) {
+            CHECK(pressure[i]->count == 1);
+            CHECK(std::fabs(pressure[i]->average() - (200.0 + i) * 0.1450377) < 1e-9);
+            CHECK(brake[i]->count == 1);
+            CHECK(std::fabs(brake[i]->average() - (300.0 + i)) < 1e-9);
+            CHECK(avgTyre[i]->count == 1);
+            CHECK(std::fabs(avgTyre[i]->average() - (80.0 + i)) < 1e-9);
+            CHECK(inner[i]->count == 1);
+            CHECK(std::fabs(inner[i]->average() - (70.0 + i * 3)) < 1e-9);
+            CHECK(middle[i]->count == 1);
+            CHECK(std::fabs(middle[i]->average() - (71.0 + i * 3)) < 1e-9);
+            CHECK(outer[i]->count == 1);
+            CHECK(std::fabs(outer[i]->average() - (72.0 + i * 3)) < 1e-9);
+        }
+        CHECK(lap.waterTemp.count == 1);
+        CHECK(std::fabs(lap.waterTemp.average() - 95.0) < 1e-9);
+        CHECK(lap.oilTemp.count == 1);
+        CHECK(std::fabs(lap.oilTemp.average() - 110.0) < 1e-9);
+    }
+
     std::printf("\n%d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

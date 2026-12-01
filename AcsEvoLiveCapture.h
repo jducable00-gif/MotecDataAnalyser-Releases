@@ -38,8 +38,7 @@ enum class EvoReadStatus { NoNewData, TornRetry, NewFrame };
 EvoReadStatus AcsEvoReadFrame(SPageFilePhysics& physOut, SPageFileGraphicEvo& gfxOut, bool* physUsableOut);
 
 // Reset per-page last-processed packet tracking AND the plausibility snapshot/counter.
-// Call on connect and after a session reset so the first real frame from each page
-// counts as NewFrame again (plan §5).
+// Call when opening the shared-memory source, before its capture thread starts.
 void AcsEvoResetFrameTracking();
 
 // Optional inter-cycle plausibility cross-check (plan §5 step 5). Enabled by default; toggle at
@@ -48,7 +47,7 @@ void AcsEvoResetFrameTracking();
 void AcsEvoSetPlausibilityCheck(bool enabled);
 bool   AcsEvoGetPlausibilityCheck();
 
-// Diagnostic: number of frames rejected by the plausibility cross-check since connect/reset.
+// Diagnostic: number of frames rejected by the plausibility cross-check since connect.
 unsigned long AcsEvoGetPlausibilityRejectCount();
 
 // Read the static object (track name, session, lap length, ...).

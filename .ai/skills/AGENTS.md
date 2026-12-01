@@ -13,7 +13,7 @@
 | Environment script | `C:\Program Files (x86)\Embarcadero\Studio\23.0\bin\rsvars.bat` |
 | Personality | C++Builder VCL (`CppVCLApplication`) |
 | Project file | `Project1.cbproj` |
-| App type | Win32/Win64 VCL GUI (`FrameworkType=VCL`) |
+| App type | VCL GUI (`FrameworkType=VCL`); default target is Win64x |
 | Default config / platform | **Debug** / **Windows 64-bit (Modern)** |
 | C++ frontend | **Clang** (`BCC_UseClassicCompiler=false`) — not classic BCC32 |
 | PCH | `Project1PCH1.h` |
@@ -29,7 +29,7 @@ Clang here is Embarcadero's toolchain (bcc32c / bcc64), not stock LLVM. C++17-is
 PowerShell treats `(x86)` as a subexpression. Call `cmd.exe` with **single-quoted** `/c` argument:
 
 ```bat
-cmd.exe /c 'call "C:\Program Files (x86)\Embarcadero\Studio\23.0\bin\rsvars.bat" && msbuild Project1.cbproj /p:Config=Debug /p:Platform=Win64 /t:Build /v:minimal'
+cmd.exe /c 'call "C:\Program Files (x86)\Embarcadero\Studio\23.0\bin\rsvars.bat" && msbuild Project1.cbproj /p:Config=Debug /p:Platform=Win64x /t:Build /v:minimal'
 ```
 
 Outputs:
@@ -45,13 +45,13 @@ From the IDE: open `Project1.cbproj`, target **Windows 64-bit (Modern)**, config
 The `scripts` folder contains a wrapper that performs the same build and prints a clear verdict (works from any working directory):
 
 ```powershell
-.\scripts\build.ps1                 # incremental Debug/Win32 build
-.\scripts\build.ps1 -Clean          # delete Win32\Debug first, then rebuild
-.\scripts\build.ps1 -Config Release # also supports -Platform Win64
+.\scripts\build.ps1                 # incremental Debug/Win64x (Windows 64-bit Modern) build
+.\scripts\build.ps1 -Clean          # delete Win64x\Debug first, then rebuild
+.\scripts\build.ps1 -Config Release # also supports -Platform Win32, Win64, or Win64x
 ```
 
 - Full MSBuild output is written to `build_log.txt` (repo root) and echoed.
-- Success = msbuild exit code 0 **and** `Win32\<Config>\Project1.exe` on disk. Do not rely on the "Build succeeded" line: with `/v:minimal`, MSBuild 4.8 prints only its banner even for a full clean rebuild.
+- Success = msbuild exit code 0 **and** `Win64x\<Config>\Project1.exe` on disk by default. Do not rely on the "Build succeeded" line: with `/v:minimal`, MSBuild 4.8 prints only its banner even for a full clean rebuild.
 - Studio is expected at the default path; adjust `$StudioRoot` in the script if it differs.
 
 Gotchas already handled by the script (do not regress):
@@ -64,16 +64,16 @@ Gotchas already handled by the script (do not regress):
 Builds a ready-to-share folder after a successful build:
 
 ```powershell
-.\scripts\build.ps1                      # first, produce Win32\Debug\Project1.exe
-.\scripts\package.ps1                    # -> MotecDataAnalyser_Portable\  (Debug/Win32)
-.\scripts\package.ps1 -Config Release -Platform Win64
+.\scripts\build.ps1                      # first, produce Win64x\Debug\Project1.exe
+.\scripts\package.ps1                    # -> MotecDataAnalyser_Portable\  (Debug/Win64x)
+.\scripts\package.ps1 -Config Release -Platform Win64x
 .\scripts\package.ps1 -SkipData          # skip the ~58 MB data\ samples for a quick package
 ```
 
 Layout produced: `MotecDataAnalyser.exe` + 5 runtime `.bpl` beside it, plus `runtime\`, `config\`, `data\` (samples), and `README.txt`.
 
 - The app links the dynamic packages `rtl vcl vclwinx vclimg bindengine`; their redistributables are `<name>290.bpl` in `Studio\23.0\Redist\win32|win64` (~18.9 MB for the 5, vs ~89 MB for all 93).
-- The `.bpl` MUST sit next to the exe: Windows DLL search checks the exe dir first and never a `runtime\` subfolder automatically. On this dev machine the app runs from `Win32\Debug` (no .bpl there) only because C++ Builder registers its package path; on a clean target box without C++ Builder, the shipped `.bpl` are what make it start.
+- The `.bpl` MUST sit next to the exe: Windows DLL search checks the exe dir first and never a `runtime\` subfolder automatically. On this dev machine the app runs from `Win64x\Debug` (no .bpl there) only because C++ Builder registers its package path; on a clean target box without C++ Builder, the shipped `.bpl` are what make it start.
 - Keep both scripts in `scripts\` pure ASCII (PS 5.1 reads BOM-less `.ps1` files as ANSI/cp1252, so accents or em-dashes break parsing — "string missing terminator").
 
 ## Debug / compile notes

@@ -2,14 +2,14 @@
 #  package.ps1 -- Build a portable distribution folder for MotecDataAnalyser.
 #
 #  Usage (from the repo root):
-#      .\scripts\package.ps1                     # Debug / Win32 -> MotecDataAnalyser_Portable\
+#      .\scripts\package.ps1                     # Debug / Win64x -> MotecDataAnalyser_Portable\
 #      .\scripts\package.ps1 -Config Release     # package a Release build instead
-#      .\scripts\package.ps1 -Platform Win64     # 64-bit build (uses Redist\win64 packages)
+#      .\scripts\package.ps1 -Platform Win32     # optional 32-bit package
 #      .\scripts\package.ps1 -SkipData           # skip copying the ~58 MB data/ samples
 #
 #  Output layout:
 #      MotecDataAnalyser_Portable\
-#          MotecDataAnalyser.exe         (renamed from Win32\<Config>\Project1.exe)
+#          MotecDataAnalyser.exe         (renamed from <Platform>\<Config>\Project1.exe)
 #          *.bpl                         (dynamic RTL packages, beside the exe so it runs)
 #          runtime\                      (same .bpl set; reference copy / documented layout)
 #          config\MotecDataAnalyser.mapping.json        (runtime channel mapping)
@@ -20,7 +20,7 @@
 
 param(
     [ValidateSet('Debug','Release')][string]$Config = 'Debug',
-    [ValidateSet('Win32','Win64')][string]$Platform = 'Win32',
+    [ValidateSet('Win32','Win64','Win64x')][string]$Platform = 'Win64x',
     [switch]$SkipData
 )
 
@@ -32,13 +32,13 @@ if (-not (Test-Path $ScriptDir)) { throw "Cannot determine the scripts directory
 $ProjectDir = Split-Path -Parent $ScriptDir   # this script lives in <root>\scripts\
 
 $StudioRoot  = 'C:\Program Files (x86)\Embarcadero\Studio\23.0'
-$redistSub   = if ($Platform -eq 'Win64') { 'win64' } else { 'win32' }
+$redistSub   = if ($Platform -eq 'Win32') { 'win32' } else { 'win64' }
 $RedistDir   = Join-Path $StudioRoot ("Redist\" + $redistSub)
 
 # The dynamic RTL packages this app links against (see the ilink32 line in build logs).
 $bplNames    = @('rtl290.bpl','vcl290.bpl','vclwinx290.bpl','vclimg290.bpl','bindengine290.bpl')
 
-$exeSource   = Join-Path $ProjectDir ("Win32\" + $Config + "\Project1.exe")
+$exeSource   = Join-Path $ProjectDir ($Platform + "\" + $Config + "\Project1.exe")
 $outRoot     = Join-Path $ProjectDir 'MotecDataAnalyser_Portable'
 
 # --- Pre-flight checks -------------------------------------------------------
@@ -108,7 +108,7 @@ MotecDataAnalyser -- Portable Edition
 =====================================
 
 To run: double-click MotecDataAnalyser.exe. No installation required.
-(Windows 7 or later; x86 for Win32 builds, x64 for Win64 builds.)
+(Windows 7 or later; x86 for Win32 builds, x64 for Win64 / Win64x builds.)
 
 Folder layout:
   MotecDataAnalyser.exe   The application.

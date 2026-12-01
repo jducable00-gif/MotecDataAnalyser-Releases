@@ -31,6 +31,8 @@ extern int    ReadPreReleaseUpdatesSetting();
 extern void   SavePreReleaseUpdatesSetting(bool pre);
 extern bool ReadGenerateMoTecFileSetting();
 extern void SaveGenerateMoTecFileSetting(bool on);
+extern bool ReadMomLogSetting();
+extern void SaveMomLogSetting(bool enabled);
 
 
 // Access to global thresholds and helper functions from other units
@@ -58,6 +60,7 @@ void TFormMotecSettings::LoadFromThresholds()
 
     ChkPreReleaseUpdates->Checked = (ReadPreReleaseUpdatesSetting() != 0);
     ChkGenerateMoTeCFile->Checked = ReadGenerateMoTecFileSetting();   // [General] live MoTeC-file export
+    ChkMomLog->Checked = ReadMomLogSetting();
 
     // Pressure (psi)
     EditPressLow->Text = FloatToStr(g_thresholds.pressureLowPsi);
@@ -392,6 +395,8 @@ void __fastcall TFormMotecSettings::ButtonSaveClick(TObject *Sender)
         // Live MoTeC-file export (General tab): persist, then apply immediately on the main form.
         SaveGenerateMoTecFileSetting(ChkGenerateMoTeCFile->Checked);
         FormMotecSetup->ApplyGenerateMoTecFileSetting(ChkGenerateMoTeCFile->Checked);   // [General] persiste le choix de feed (re-fetch cote form principale)
+        SaveMomLogSetting(ChkMomLog->Checked);
+        FormMotecSetup->ApplyMomLogSetting(ChkMomLog->Checked);
 
         ModalResult = mrOk;
     } catch (...) {
@@ -428,6 +433,12 @@ void __fastcall TFormMotecSettings::ChkGenerateMoTeCFileClick(TObject *Sender)
 {
     SaveGenerateMoTecFileSetting(ChkGenerateMoTeCFile->Checked);
     FormMotecSetup->ApplyGenerateMoTecFileSetting(ChkGenerateMoTeCFile->Checked);
+}
+
+void __fastcall TFormMotecSettings::ChkMomLogClick(TObject *Sender)
+{
+    SaveMomLogSetting(ChkMomLog->Checked);
+    FormMotecSetup->ApplyMomLogSetting(ChkMomLog->Checked);
 }
 
 void TFormMotecSettings::UpdateWebUrlLabel()
@@ -494,8 +505,9 @@ void TFormMotecSettings::TranslateUI()
     LblMaxValidLapTime->Caption = isFr ? "Temps max. tour valide (x meilleur):" : "Max Valid Lap Time (x best):";
     ChkPreReleaseUpdates->Caption = isFr ? "Recevoir aussi les versions pré-release (testeurs)" : "Also receive pre-releases (testers)";
     LblPrereleaseHint->Caption   = isFr ? "Le self-update regarde aussi le dépôt Pre-Releases ; la version installable la plus récente gagne." : "The update check also looks at the Pre-Releases repository; the newest installable version wins.";
-    GroupGenerateMoTeCFile->Caption = isFr ? "Export MoTeC en direct" : "Live MoTeC File Export";
+    GroupGenerateMoTeCFile->Caption = isFr ? "Export en direct et journal" : "Live Export & Diagnostics";
     ChkGenerateMoTeCFile->Caption   = isFr ? "Générer un fichier .ldx pendant la capture live (session complète)" : "Record a .ldx file during live capture (full session)";
+    ChkMomLog->Caption = isFr ? "Écrire les diagnostics dans mom.log à côté de l’exécutable" : "Write diagnostics to mom.log beside the executable";
 
     GroupTyrePressure->Caption = isFr ? "Pression (psi)" : "Pressure (psi)";
     LblPressLow->Caption = isFr ? "Minimum :" : "Low:";

@@ -99,6 +99,30 @@ String SettingsFilePath()
 	return AppDirPath() + "MotecDataAnalyser.ini";
 }
 
+static std::string WideStringToUtf8(const String& w);
+
+static bool g_momLogEnabled = false;
+
+static bool AppendMomLog(const String& message)
+{
+	if (!g_momLogEnabled)
+		return true;
+
+	const String path = AppDirPath() + "mom.log";
+	HANDLE file = CreateFileW(path.c_str(), FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE,
+		NULL, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+	if (file == INVALID_HANDLE_VALUE)
+		return false;
+
+	const String line = FormatDateTime("yyyy-mm-dd hh:nn:ss.zzz", Now()) + " | " + message + "\r\n";
+	const std::string utf8 = WideStringToUtf8(line);
+	DWORD written = 0;
+	const bool writeOk = WriteFile(file, utf8.data(), static_cast<DWORD>(utf8.size()), &written, NULL) != 0 &&
+		written == static_cast<DWORD>(utf8.size());
+	const bool closeOk = CloseHandle(file) != 0;
+	return writeOk && closeOk;
+}
+
 // ===============================
 // Release info helpers (version + GitHub release notes).
 // The async fetch callback runs on a worker thread: it only touches the
@@ -625,6 +649,26 @@ bool ReadGenerateMoTecFileSetting()
 	}
 }
 
+bool ReadMomLogSetting()
+{
+	TIniFile* settings = new TIniFile(SettingsFilePath());
+	try {
+		return settings->ReadInteger("General", "EnableMomLog", 0) != 0;
+	} __finally {
+		delete settings;
+	}
+}
+
+void SaveMomLogSetting(bool enabled)
+{
+	TIniFile* settings = new TIniFile(SettingsFilePath());
+	try {
+		settings->WriteInteger("General", "EnableMomLog", enabled ? 1 : 0);
+	} __finally {
+		delete settings;
+	}
+}
+
 void SaveGenerateMoTecFileSetting(bool on)
 {
 	TIniFile* settings = new TIniFile(SettingsFilePath());
@@ -730,19 +774,20 @@ void loadRuleConfig()
 	}
 }
 
-void loadChannelMappingConfig()
+bool loadChannelMappingConfig()
 {
     String appDir = AppDirPath();
     String path = appDir + "MotecDataAnalyser.mapping.json";
     if (!FileExists(path))
         path = appDir + "config\\MotecDataAnalyser.mapping.json";
 
-    if (FileExists(path)) {
-        UTF8String utf8 = path;
-        RuleConfig::instance().loadChannelMappings(utf8.c_str());
-    } else {
-        RuleConfig::instance().loadChannelMappings("");
-    }
+    if (!FileExists(path))
+        return false;
+
+    UTF8String utf8 = path;
+    const RuleLoadStatus status = RuleConfig::instance().loadChannelMappings(utf8.c_str());
+    return status == RuleLoadStatus::Ok &&
+           !RuleConfig::instance().channelMappings().empty();
 }
 
 void saveDefaultThresholds()
@@ -1213,19 +1258,30 @@ __fastcall TFormMotecSetup::TFormMotecSetup(TComponent* Owner)
 	// after Application->Run() returns. Do NOT start/stop it here — a double-startup
 	// (or shutdown while other VCL objects are alive) caused an access violation on exit.
 
+	ApplyMomLogSetting(ReadMomLogSetting());
+	AppendMomLog("INFO: application started; version=" + String(kAppVersion) +
+	             "; executable=" + Application->ExeName);
+
 	// Load rule configuration from MotecDataAnalyser.rules.json (optional).
 	// Do this BEFORE loadThresholds() so the [SymptomWeights] INI values can
 	// override any weights that came from the JSON file.
 
 	loadRuleConfig();
 
-    loadChannelMappingConfig();
+    if (!loadChannelMappingConfig()) {
+		AppendMomLog("ERROR: required channel mapping is missing, invalid, or empty");
+        MessageBoxW(NULL,
+            L"The required MotecDataAnalyser.mapping.json file is missing, invalid, or empty.\n"
+            L"Place the valid file beside the application or in its config folder. The application will close.",
+            L"Channel mapping error", MB_OK | MB_ICONERROR);
+        Application->Terminate();
+        return;
+    }
 
 
 	// Load analysis thresholds from MotecDataAnalyser.thresholds.ini
 	// (creates the file with defaults if it does not exist yet).
 	loadThresholds();
-
 
 	// Tablet viewer: auto-start the embedded HTTP server when enabled in INI.
 	if (ReadWebServerEnabled())
@@ -1417,6 +1473,7 @@ void __fastcall TFormMotecSetup::ChannelProfileComboChange(TObject *Sender)
 
 	ChannelProfile profile = (ChannelProfile)ChannelProfileCombo->ItemIndex;
 	SaveChannelProfileSetting(profile);
+	AppendMomLog("INFO: channel profile changed to " + ChannelProfileCombo->Text);
 
 	const char* profileName = "AMS2";
 	if (profile == ChannelProfile::EvoM1)      profileName = "Evo";
@@ -1436,6 +1493,7 @@ void __fastcall TFormMotecSetup::ChannelProfileComboChange(TObject *Sender)
 
     // Reactive Live Capture logic: If live is active, reconnect to the new profile immediately.
     if (LiveCaptureCheckBox != NULL && LiveCaptureCheckBox->Checked) {
+        stopLiveCapture(true);
         liveActive = true;
         liveConnected = false;
         resetLiveSession();
@@ -2850,6 +2908,10 @@ void __fastcall TFormMotecSetup::TireTempPaintBoxPaint(TObject *Sender)
 
 bool __fastcall TFormMotecSetup::AnalyzeSelectedLdFile(const std::string& filePath, std::string& errorMessage)
 {
+	const String logPath = Utf8ToVcl(filePath);
+	const String logProfile = ChannelProfileCombo != NULL ? ChannelProfileCombo->Text : String("Unknown");
+	AppendMomLog("INFO: file analysis started; path=" + logPath + "; profile=" + logProfile);
+
     resetAnalysisGraphics();
     Button1->Enabled = false;
     UpdateProgress(0, "Analyzing LD/LDX file...");
@@ -2860,6 +2922,7 @@ bool __fastcall TFormMotecSetup::AnalyzeSelectedLdFile(const std::string& filePa
 
     if (!parseMotecLd(filePath, laps, errorMessage, AnalysisProgress, profile)) {
         Button1->Enabled = true;
+		AppendMomLog("ERROR: file analysis failed; path=" + logPath + "; error=" + Utf8ToVcl(errorMessage));
 		//StatusBar1->SimpleText = "LD/LDX analysis failed";
 		return false;
     }
@@ -2878,6 +2941,9 @@ bool __fastcall TFormMotecSetup::AnalyzeSelectedLdFile(const std::string& filePa
         PageControlReport->ActivePage = TabSummary;
     Button1->Enabled = true;
     ProgressBarExport->Position = 100;
+	AppendMomLog("INFO: file analysis completed; path=" + logPath +
+	             "; laps=" + IntToStr((int)laps.size()) +
+	             "; validLaps=" + IntToStr((int)validLaps.size()));
 	//StatusBar1->SimpleText = "LD/LDX analysis complete";
 	return true;
 }
@@ -2972,18 +3038,14 @@ void __fastcall TFormMotecSetup::resetLiveSession()
 	lastAms2OwnRaceState  = -1;   // AMS2: no race-state history until the first frame
 	lastSessionPhaseR3e   = -1;   // R3E: no phase history until the first frame
 
-	// Frame-sync change-detection resets (plan Â§4/Â§5): after a session reset the
-	// first real frame from each sim must count as NewFrame again. Cheap no-ops
-	// for whichever source is not currently connected, so both are safe to call.
-	Ams2ResetFrameTracking();
-	AcsEvoResetFrameTracking();
-
-	// Drain buffer: frames queued by the capture thread belong to the OLD profile's
-	// union member — draining them under a new liveMode would read garbage. The
-	// idling capture thread only appends when connected, so clearing here is safe.
+	// Discard queued frames at the session boundary. The capture thread shares this
+	// mutex, so frames queued after the clear are safe to retain.
 	{
 	    std::lock_guard<std::mutex> lock(frameMutex);
 	    frameBuffer.clear();
+	    liveCapturedFrameCount = 0;
+	    liveCaptureStartMs = 0.0;
+	    liveDroppedFrames.store(0, std::memory_order_relaxed);
 	}
 
 	// Frame-sync adaptive-interval / FPS state reset (plan Â§6): start fresh measurement on the next session.
@@ -2992,7 +3054,7 @@ void __fastcall TFormMotecSetup::resetLiveSession()
 	liveEvoFpsAvg        = 0;
 	liveAdaptiveCounter  = 0;
 
-	// Session counters reset (plan Â§10a): collection rate is measured from the next session's first frame.
+	// UI processing counters restart at the next drained frame; capture counters were reset with the queue above.
 	liveFrameCount       = 0;
 	liveSessionStartMs   = 0.0;
 
@@ -3049,6 +3111,8 @@ void __fastcall TFormMotecSetup::LiveCaptureCheckBoxClick(TObject *Sender)
 {
 	bool isChecked = (LiveCaptureCheckBox != NULL && LiveCaptureCheckBox->Checked);
 	SaveLiveCaptureSetting(isChecked);
+	AppendMomLog(String("INFO: live capture ") + (isChecked ? "requested ON" : "requested OFF") +
+	             "; profile=" + (ChannelProfileCombo != NULL ? ChannelProfileCombo->Text : String("Unknown")));
 
     // Mutual exclusivity with import buttons
 	if (isChecked) {
@@ -3093,23 +3157,51 @@ void __fastcall TFormMotecSetup::LiveCaptureCheckBoxClick(TObject *Sender)
 // --- MoTeC .ld export toggle -- now driven by the settings form (General tab)
 void TFormMotecSetup::ApplyGenerateMoTecFileSetting(bool on)
 {
-    if (LiveRecordingLabel == NULL) return;
+    if (LiveRecordingLabel == NULL) {
+        if (!AppendMomLog("ERROR: could not apply live MoTeC recording setting; recording label is unavailable") &&
+            StatusBar1 != NULL)
+            StatusBar1->SimpleText = "MoTeC recording setting failed; mom.log could not be written.";
+        return;
+    }
 
     if (on) {
         // Start recording from this moment. Clear any stale buffer so the exported file only contains samples captured while enabled.
         liveSessionRecorder.enable();
         liveSessionRecorder.clear();
         LiveRecordingLabel->Visible = true;
+        if (!AppendMomLog("INFO: live MoTeC recording enabled"))
+            StatusBar1->SimpleText = "MoTeC recording enabled; mom.log could not be written.";
     } else {
         // Stop buffering and discard accumulated data (plan section 4).
         liveSessionRecorder.disable();
         liveSessionRecorder.clear();
         LiveRecordingLabel->Visible = false;
+        if (!AppendMomLog("INFO: live MoTeC recording disabled; buffered samples discarded"))
+            StatusBar1->SimpleText = "MoTeC recording disabled; mom.log could not be written.";
     }
+}
+
+void TFormMotecSetup::ApplyMomLogSetting(bool on)
+{
+	if (g_momLogEnabled == on)
+		return;
+
+	if (on) {
+		g_momLogEnabled = true;
+		if (!AppendMomLog("INFO: diagnostic logging enabled; log=" + AppDirPath() + "mom.log") &&
+		    StatusBar1 != NULL)
+			StatusBar1->SimpleText = "Diagnostic logging enabled, but mom.log could not be written.";
+	} else {
+		if (!AppendMomLog("INFO: diagnostic logging disabled"))
+			StatusBar1->SimpleText = "Diagnostic logging disabled, but mom.log could not be written.";
+		g_momLogEnabled = false;
+	}
 }
 
 void __fastcall TFormMotecSetup::LiveConnectTimerTimer(TObject *Sender)
 {
+    static std::string lastLoggedConnectionError;
+
     if (!liveActive || liveConnected)
         return;
 
@@ -3153,6 +3245,9 @@ void __fastcall TFormMotecSetup::LiveConnectTimerTimer(TObject *Sender)
     if (ok)
     {
         // Connected!
+		lastLoggedConnectionError.clear();
+		AppendMomLog("INFO: live source connected; profile=" +
+		             (ChannelProfileCombo != NULL ? ChannelProfileCombo->Text : String("Unknown")));
         const bool isFrConn3 = ReadReportLanguageSetting() == ReportLanguage::French;
         liveConnected = true;
         liveActive = true;
@@ -3168,10 +3263,17 @@ void __fastcall TFormMotecSetup::LiveConnectTimerTimer(TObject *Sender)
         LiveTimer->Interval = 4;    // reset to default before adaptive logic takes over (plan Â§6)
         LiveTimer->Enabled = true;  // START the UI processing loop
 
-        // Start the dedicated shared-memory capture thread for AC EVO and AMS2 so reads run
-        // off the UI/VCL timer (bypasses Windows Timer resolution limits + keeps GDI+ repaints
-        // from starving frame processing). PMR stays on the timer: its UDP drain is already
-        // non-blocking. On reconnect the existing thread simply idles until liveConnected flips back.
+        // Reset capture-side diagnostics before the producer thread can enqueue frames.
+        {
+            std::lock_guard<std::mutex> lock(frameMutex);
+            liveCapturedFrameCount = 0;
+            liveCaptureStartMs = 0.0;
+            liveDroppedFrames.store(0, std::memory_order_relaxed);
+        }
+
+        // Start the dedicated shared-memory capture thread for AC EVO, AMS2, and RaceRoom.
+        // A stopped connection joins its worker before closing the mapping; reconnect creates
+        // a fresh worker here. PMR stays on the timer because its UDP drain is non-blocking.
         if ((liveMode == LIVE_EVO || liveMode == LIVE_AMS2 || liveMode == LIVE_R3E) && captureThread == nullptr) {
             stopCaptureThread = false;
             captureThread = new std::thread(&TFormMotecSetup::captureThreadFunc, this);
@@ -3182,7 +3284,7 @@ void __fastcall TFormMotecSetup::LiveConnectTimerTimer(TObject *Sender)
         liveEvoFpsAvg        = 0;
         liveAdaptiveCounter  = 0;
 
-        // Session counters reset on connect too: a fresh connection starts a fresh collection-rate measurement (plan Â§10a).
+        // Start a fresh UI-processed-rate measurement on every connection.
         liveFrameCount       = 0;
         liveSessionStartMs   = 0.0;
 
@@ -3209,8 +3311,10 @@ void __fastcall TFormMotecSetup::LiveConnectTimerTimer(TObject *Sender)
             // Surface channel-table problems immediately (e.g. mapping.json missing next to the exe).
             {
                 std::string tblWarn = AcsEvoGetChannelTableWarning();
-                if (!tblWarn.empty())
+                if (!tblWarn.empty()) {
                     MemoSummary->Lines->Add(String(tblWarn.c_str()));
+					AppendMomLog("WARN: " + Utf8ToVcl(tblWarn));
+				}
             }
 			//StatusBar1->SimpleText = "Live: connected (AC EVO) — waiting for track";
         }
@@ -3225,8 +3329,10 @@ void __fastcall TFormMotecSetup::LiveConnectTimerTimer(TObject *Sender)
             // Surface channel-table problems immediately (e.g. mapping.json missing next to the exe).
             {
                 std::string tblWarn = PmrGetChannelTableWarning();
-                if (!tblWarn.empty())
+                if (!tblWarn.empty()) {
                     MemoSummary->Lines->Add(String(tblWarn.c_str()));
+					AppendMomLog("WARN: " + Utf8ToVcl(tblWarn));
+				}
             }
 			//StatusBar1->SimpleText = "Live: connected (PMR) — waiting for telemetry";
         }
@@ -3238,8 +3344,10 @@ void __fastcall TFormMotecSetup::LiveConnectTimerTimer(TObject *Sender)
             // Surface channel-table problems immediately (e.g. mapping.json missing next to the exe).
             {
                 std::string tblWarn = R3eGetChannelTableWarning();
-                if (!tblWarn.empty())
+                if (!tblWarn.empty()) {
                     MemoSummary->Lines->Add(String(tblWarn.c_str()));
+					AppendMomLog("WARN: " + Utf8ToVcl(tblWarn));
+				}
             }
         }
         else
@@ -3253,14 +3361,22 @@ void __fastcall TFormMotecSetup::LiveConnectTimerTimer(TObject *Sender)
             // Surface channel-table problems immediately (e.g. mapping.json missing next to the exe).
             {
                 std::string tblWarn = Ams2GetChannelTableWarning();
-                if (!tblWarn.empty())
+                if (!tblWarn.empty()) {
                     MemoSummary->Lines->Add(String(tblWarn.c_str()));
+					AppendMomLog("WARN: " + Utf8ToVcl(tblWarn));
+				}
             }
         }
     }
     else
     {
         // Still not connected — keep retrying
+		if (!err.empty() && err != lastLoggedConnectionError) {
+			AppendMomLog("ERROR: live connection attempt failed; profile=" +
+			             (ChannelProfileCombo != NULL ? ChannelProfileCombo->Text : String("Unknown")) +
+			             "; reason=" + Utf8ToVcl(err));
+			lastLoggedConnectionError = err;
+		}
 		//if (liveMode == LIVE_EVO)
 			//StatusBar1->SimpleText = "Live: connecting... (AC EVO not detected)";
 		//else
@@ -3270,21 +3386,29 @@ void __fastcall TFormMotecSetup::LiveConnectTimerTimer(TObject *Sender)
 
 void __fastcall TFormMotecSetup::stopLiveCapture(bool isShuttingDown)
 {
-    // Stop the capture thread first to avoid accessing closed handles.
-    // Reconnect mode: leave a live idling thread running (it sleeps while !liveConnected) so we
-    // don't churn create/join on every reconnect cycle. Only join+delete when fully stopping,
-    // shutting down, or switching simulator profile — the connect handler recreates it then.
-    if (captureThread != nullptr && !(LiveCaptureCheckBox != NULL && LiveCaptureCheckBox->Checked && !isShuttingDown)) {
-        stopCaptureThread = true;
-        // join() is the handshake: the capture loop re-checks stopCaptureThread every
-        // iteration (and sleeps at most a few ms), so a fixed pre-sleep only added latency
-        // and could still join a thread that had not yet observed the flag.
+	const bool reconnecting = !isShuttingDown && LiveCaptureCheckBox != NULL && LiveCaptureCheckBox->Checked;
+	if (!isShuttingDown && liveActive)
+		AppendMomLog(String(reconnecting ? "WARN: live source disconnected; reconnecting; connected=" :
+		                     "INFO: live capture stopping; connected=") +
+		             (liveConnected ? "yes" : "no") +
+		             "; profile=" + (ChannelProfileCombo != NULL ? ChannelProfileCombo->Text : String("Unknown")));
+
+    // Join before changing connection state or closing shared memory so any
+    // in-flight read completes while its mapped view is still valid.
+    if (captureThread != nullptr) {
+        stopCaptureThread.store(true, std::memory_order_release);
         if (captureThread->joinable())
             captureThread->join();
         delete captureThread;
         captureThread = nullptr;
     }
 
+    __int64 droppedFrames = liveDroppedFrames.exchange(0, std::memory_order_relaxed);
+    {
+        std::lock_guard<std::mutex> lock(frameMutex);
+        droppedFrames += static_cast<__int64>(frameBuffer.size());
+        frameBuffer.clear();
+    }
     if (LiveCaptureCheckBox != NULL && LiveCaptureCheckBox->Checked && !isShuttingDown) {
         // Reconnection mode: user still wants live capture, but connection is lost.
         liveConnected = false;
@@ -3361,12 +3485,24 @@ void __fastcall TFormMotecSetup::stopLiveCapture(bool isShuttingDown)
         // Plausibility cross-check rejects (AC EVO): frames whose values were excluded from lap data. A few is normal; hundreds suggests a real problem with that page's write pattern.
         if (liveMode == LIVE_EVO) {
             unsigned long plausRejects = AcsEvoGetPlausibilityRejectCount();
-            if (plausRejects > 0 && MemoSummary != NULL)
+            if (plausRejects > 0 && MemoSummary != NULL) {
                 MemoSummary->Lines->Add("Session summary: " + IntToStr((int)plausRejects)
                     + " physics frame(s) rejected by plausibility check (values excluded from lap data).");
+				AppendMomLog("WARN: live session rejected physics frames by plausibility check; count=" +
+				             IntToStr((int)plausRejects));
+			}
         }
 
         updateResetButtonState();
+    }
+
+    if (!isShuttingDown && droppedFrames > 0 && MemoSummary != NULL) {
+		AppendMomLog("WARN: live capture stopped with queued frames dropped; count=" +
+		             IntToStr((int)droppedFrames));
+        MemoSummary->Lines->Add(
+            ReadReportLanguageSetting() == ReportLanguage::French
+                ? String(L"Collecte en direct : ") + IntToStr(droppedFrames) + L" image(s) en file abandonn\u00e9e(s)."
+                : String("Live capture: ") + IntToStr(droppedFrames) + " queued frame(s) dropped.");
     }
 }
 
@@ -3396,15 +3532,16 @@ void TFormMotecSetup::checkEvoPacketJump(const char* label, int id, bool isPhys)
     }
 }
 
-void __fastcall TFormMotecSetup::updateLiveAdaptiveInterval(double simFpsHint)
+void __fastcall TFormMotecSetup::updateLiveAdaptiveInterval(double simFpsHint, double frameTimestampMs)
 {
-    // Session counters (plan Â§10a): count every accepted NewFrame and stamp the collection start on frame #1.
+    // Count each frame as the UI drains it; the producer timestamp keeps batched drains
+    // from looking like a burst of newly captured frames.
     ++liveFrameCount;
     if (liveSessionStartMs <= 0.0)
         liveSessionStartMs = (double)GetTickCount64();
 
-    // Measure arrival rate from wall-clock time between accepted NewFrames, EMA-smoothed (alpha=0.1).
-    double nowMs = (double)GetTickCount64();   // ms since boot; wraps only after ~49 days — fine for a live session
+    // Measure capture arrival rate from the timestamp stamped by the producer thread.
+    double nowMs = frameTimestampMs > 0.0 ? frameTimestampMs : (double)GetTickCount64();
     if (liveLastNewFrameMs > 0.0) {
         double dtSec = (nowMs - liveLastNewFrameMs)/1000.0;
         if (dtSec > 0 && dtSec < 0.2) {            // sanity guard against huge gaps / clock jumps (>200ms => not a real frame interval)
@@ -3454,7 +3591,7 @@ void __fastcall TFormMotecSetup::updateLiveAdaptiveInterval(double simFpsHint)
     }
 }
 
-// Dedicated shared-memory capture loop for AC EVO and AMS2. Reads run here, off the UI thread;
+// Dedicated shared-memory capture loop for AC EVO, AMS2, and RaceRoom. Reads run off the UI thread;
 // fresh frames are queued in frameBuffer under frameMutex and drained by LiveTimerTimer.
 void TFormMotecSetup::captureThreadFunc()
 {
@@ -3479,8 +3616,11 @@ void TFormMotecSetup::captureThreadFunc()
                     f.evo.gfx        = gfx;
                     f.evo.physUsable = physUsable;
                     f.timestampMs    = (double)GetTickCount64();
+                    if (frameBuffer.size() >= 1000) {
+                        frameBuffer.pop_front();
+                        liveDroppedFrames.fetch_add(1, std::memory_order_relaxed);
+                    }
                     frameBuffer.push_back(f);
-                    if (frameBuffer.size() > 1000) frameBuffer.erase(frameBuffer.begin());
                 }
             } else if (status == EvoReadStatus::TornRetry) {
                 liveEvoTornReads.fetch_add(1, std::memory_order_relaxed);
@@ -3504,8 +3644,11 @@ void TFormMotecSetup::captureThreadFunc()
                     CapturedFrame f;
                     f.ams  = ams;   // POD copy of the whole shared-memory struct (~5 KB)
                     f.timestampMs = (double)GetTickCount64();
+                    if (frameBuffer.size() >= 1000) {
+                        frameBuffer.pop_front();
+                        liveDroppedFrames.fetch_add(1, std::memory_order_relaxed);
+                    }
                     frameBuffer.push_back(f);
-                    if (frameBuffer.size() > 1000) frameBuffer.erase(frameBuffer.begin());
                 }
             }
 
@@ -3524,8 +3667,11 @@ void TFormMotecSetup::captureThreadFunc()
                     CapturedFrame f;
                     f.r3e  = r;   // POD copy of the shared-memory frame (~1 KB)
                     f.timestampMs = (double)GetTickCount64();
+                    if (frameBuffer.size() >= 1000) {
+                        frameBuffer.pop_front();
+                        liveDroppedFrames.fetch_add(1, std::memory_order_relaxed);
+                    }
                     frameBuffer.push_back(f);
-                    if (frameBuffer.size() > 1000) frameBuffer.erase(frameBuffer.begin());
                 }
             }
 
@@ -3568,7 +3714,7 @@ void __fastcall TFormMotecSetup::LiveTimerTimer(TObject *Sender)
         // AMS2 now runs through the same dedicated-thread + buffer architecture as AC EVO:
         // captureThreadFunc() polls shared memory off the UI thread and queues fresh frames;
         // here we just drain whatever accumulated since last tick.
-        std::vector<CapturedFrame> localFrames;
+        std::deque<CapturedFrame> localFrames;
         {
             std::lock_guard<std::mutex> lock(frameMutex);
             localFrames.swap(frameBuffer);
@@ -3577,14 +3723,14 @@ void __fastcall TFormMotecSetup::LiveTimerTimer(TObject *Sender)
         if (localFrames.empty()) return;
 
         for (const auto& frame : localFrames) {
-            updateLiveAdaptiveInterval(0.0);  // AMS2 has no sim-reported fps field: drive interval from measured arrival rate only
+            updateLiveAdaptiveInterval(0.0, frame.timestampMs);  // AMS2 has no sim FPS field; use producer arrival rate
             processLiveFrame(frame.ams);
         }
     }
     else if (liveMode == LIVE_R3E)
     {
         // RaceRoom uses the same dedicated-thread + buffer architecture as AMS2:
-        std::vector<CapturedFrame> localFrames;
+        std::deque<CapturedFrame> localFrames;
         {
             std::lock_guard<std::mutex> lock(frameMutex);
             localFrames.swap(frameBuffer);
@@ -3593,7 +3739,7 @@ void __fastcall TFormMotecSetup::LiveTimerTimer(TObject *Sender)
         if (localFrames.empty()) return;
 
         for (const auto& frame : localFrames) {
-            updateLiveAdaptiveInterval(0.0);  // R3E has no sim-reported fps field: drive interval from measured arrival rate only
+            updateLiveAdaptiveInterval(0.0, frame.timestampMs);  // R3E has no sim FPS field; use producer arrival rate
             processLiveFrameR3e(frame.r3e);
         }
     }
@@ -3614,7 +3760,7 @@ void __fastcall TFormMotecSetup::LiveTimerTimer(TObject *Sender)
         }
 
         // Process all frames accumulated in the buffer since last tick
-        std::vector<CapturedFrame> localFrames;
+        std::deque<CapturedFrame> localFrames;
         {
             std::lock_guard<std::mutex> lock(frameMutex);
             localFrames.swap(frameBuffer);
@@ -3624,7 +3770,7 @@ void __fastcall TFormMotecSetup::LiveTimerTimer(TObject *Sender)
 
         for (const auto& frame : localFrames) {
             liveEvoFpsAvg = frame.evo.gfx.player_fps_avg;
-            updateLiveAdaptiveInterval(frame.evo.gfx.player_fps_avg);
+            updateLiveAdaptiveInterval(frame.evo.gfx.player_fps_avg, frame.timestampMs);
             checkEvoPacketJump("physics", frame.evo.phys.packetId, true);
             checkEvoPacketJump("graphics", frame.evo.gfx.packetId, false);
             processLiveFrameEVO(frame.evo.phys, frame.evo.gfx, frame.evo.physUsable);
@@ -3632,8 +3778,39 @@ void __fastcall TFormMotecSetup::LiveTimerTimer(TObject *Sender)
     }
 }
 
+static std::string r3eVehicleName(const r3e_shared& frame)
+{
+	const r3e_u8char* name = frame.vehicle_info.name;
+	std::size_t length = 0;
+	while (length < sizeof(frame.vehicle_info.name) && name[length] != 0)
+		++length;
+	return std::string(reinterpret_cast<const char*>(name), length);
+}
+
+static std::string r3eTrackName(const r3e_shared& frame)
+{
+	const r3e_u8char* name = frame.track_name;
+	std::size_t length = 0;
+	while (length < sizeof(frame.track_name) && name[length] != 0)
+		++length;
+	return std::string(reinterpret_cast<const char*>(name), length);
+}
+
 void __fastcall TFormMotecSetup::processLiveFrameR3e(const r3e_shared& frame)
 {
+	const std::string vehicleName = r3eVehicleName(frame);
+	if (!vehicleName.empty()) {
+		liveVehicleName = vehicleName;
+		if (liveLapInProgress)
+			liveCurrentLap.vehicleName = vehicleName;
+	}
+	const std::string trackName = r3eTrackName(frame);
+	if (!trackName.empty()) {
+		liveTrackName = trackName;
+		if (liveLapInProgress)
+			liveCurrentLap.trackName = trackName;
+	}
+
 	// RaceRoom has no pause state in shared memory; on-track/pit detection only.
 	bool onTrack = R3eIsOnTrack(frame);
 	bool inPits  = R3eIsInPits(frame);
@@ -3656,15 +3833,15 @@ void __fastcall TFormMotecSetup::processLiveFrameR3e(const r3e_shared& frame)
 		MemoHandling->Lines->Clear();
 		MemoSummary->Lines->Add("Leaving Pits");
 
-		std::string trackName = frame.track_name[0] != 0 ? std::string((const char*)frame.track_name) : "";
 		if (!trackName.empty()) {
 			MemoSummary->Lines->Add(liveNameLabel(ReadReportLanguageSetting() == ReportLanguage::French, false) + liveNameUtf8(trackName));
 		}
-		// RaceRoom shared memory exposes no per-frame car name; use a generic label.
-		MemoSummary->Lines->Add(liveNameLabel(ReadReportLanguageSetting() == ReportLanguage::French, true) + "RaceRoom");
+		if (!vehicleName.empty()) {
+			MemoSummary->Lines->Add(liveNameLabel(ReadReportLanguageSetting() == ReportLanguage::French, true) + displayVehicleName(vehicleName));
+		}
 
-		pushLiveStatusToTablet("RaceRoom", trackName, 0);
-            liveSessionRecorder.recordBeacon(GetTickCount64()); // LD export: lap boundary marker (plan section 5)
+		pushLiveStatusToTablet(vehicleName, trackName, 0);
+            liveSessionRecorder.recordBeacon(HighResClockSeconds());
 		sessionLapCounter = 0;
 		lastCompletedLapsR3e = frame.completed_laps >= 0 ? (int)frame.completed_laps : -1;
 		firstLapStarted = false;
@@ -3686,13 +3863,12 @@ void __fastcall TFormMotecSetup::processLiveFrameR3e(const r3e_shared& frame)
 			liveCurrentLap = LapStats();
 			liveCurrentLap.lapNumber  = liveLapNumber;
 			liveCurrentLap.startTime  = (double)GetTickCount64() / 1000.0;
-			liveCurrentLap.vehicleName = "RaceRoom";
-			liveVehicleName = "RaceRoom";
-			std::string trackName2 = frame.track_name[0] != 0 ? std::string((const char*)frame.track_name) : "";
-			if (!trackName2.empty()) liveCurrentLap.trackName = trackName2;
+			liveCurrentLap.vehicleName = vehicleName;
+			liveCurrentLap.trackName = trackName;
 
 			MemoSummary->Lines->Add("Lap " + IntToStr(liveLapNumber) + " started.");
-			pushLiveStatusToTablet("RaceRoom", trackName2, liveLapNumber);
+			pushLiveStatusToTablet(vehicleName, trackName, liveLapNumber);
+            liveSessionRecorder.recordBeacon(HighResClockSeconds());
 		}
 	}
 
@@ -3792,7 +3968,7 @@ void __fastcall TFormMotecSetup::processLiveFrame(const Ams2SharedMemory& frame)
 		if (frame.mCarName[0])
 			MemoSummary->Lines->Add(liveNameLabel(ReadReportLanguageSetting() == ReportLanguage::French, true) + displayVehicleName(std::string(frame.mCarName)));
 		pushLiveStatusToTablet(std::string(frame.mCarName), std::string(frame.mTrackLocation), 0);
-            liveSessionRecorder.recordBeacon(GetTickCount64()); // LD export: lap boundary marker (plan section 5)
+            liveSessionRecorder.recordBeacon(HighResClockSeconds());
 		sessionLapCounter = 0;
 		lastCompletedLaps = frame.mParticipantInfo[frame.mViewedParticipantIndex].mLapsCompleted;
 		firstLapStarted = false;
@@ -3824,6 +4000,7 @@ void __fastcall TFormMotecSetup::processLiveFrame(const Ams2SharedMemory& frame)
 
 			MemoSummary->Lines->Add("Lap " + IntToStr(liveLapNumber) + " started.");
 			pushLiveStatusToTablet(std::string(frame.mCarName), std::string(frame.mTrackLocation), liveLapNumber);
+            liveSessionRecorder.recordBeacon(HighResClockSeconds());
 			//StatusBar1->SimpleText = "Live: Lap " + IntToStr(liveLapNumber) + " in progress";
 		}
 	}
@@ -3938,7 +4115,7 @@ void __fastcall TFormMotecSetup::processLiveFrameEVO(const SPageFilePhysics& phy
         if (!liveTrackName.empty())
             MemoSummary->Lines->Add(liveNameLabel(ReadReportLanguageSetting() == ReportLanguage::French, false) + liveNameUtf8(liveTrackName));
         pushLiveStatusToTablet(std::string(gfx.car_model), liveTrackName, liveLapNumber);
-            liveSessionRecorder.recordBeacon(GetTickCount64()); // LD export: lap boundary marker (plan section 5)
+            liveSessionRecorder.recordBeacon(HighResClockSeconds());
         MemoSummary->Lines->Add("Lap " + IntToStr(liveLapNumber) + " started.");
 		//StatusBar1->SimpleText = "Live: Lap " + IntToStr(liveLapNumber) + " in progress";
     }
@@ -3977,6 +4154,7 @@ void __fastcall TFormMotecSetup::processLiveFrameEVO(const SPageFilePhysics& phy
         liveCurrentLap.startTime   = (double)GetTickCount64() / 1000.0;
         liveCurrentLap.vehicleName = gfx.car_model;
         liveCurrentLap.trackName   = liveTrackName;
+        liveSessionRecorder.recordBeacon(HighResClockSeconds());
 
         MemoSummary->Lines->Add("Lap " + IntToStr(liveLapNumber) + " started (line crossing).");
     }
@@ -4066,7 +4244,7 @@ void __fastcall TFormMotecSetup::processLiveFramePmir()
         if (!liveTrackName.empty())
             MemoSummary->Lines->Add(liveNameLabel(ReadReportLanguageSetting() == ReportLanguage::French, false) + liveNameUtf8(liveTrackName));
         pushLiveStatusToTablet(driverName, liveTrackName, liveLapNumber);
-            liveSessionRecorder.recordBeacon(GetTickCount64()); // LD export: lap boundary marker (plan section 5)
+            liveSessionRecorder.recordBeacon(HighResClockSeconds());
         MemoSummary->Lines->Add("PMR Lap " + IntToStr(liveLapNumber) + " started.");
     }
 
@@ -4097,6 +4275,7 @@ void __fastcall TFormMotecSetup::processLiveFramePmir()
         liveCurrentLap.startTime   = (double)GetTickCount64() / 1000.0;
         liveCurrentLap.vehicleName = PmrGetDriverName(playerId);
         liveCurrentLap.trackName   = liveTrackName;
+        liveSessionRecorder.recordBeacon(HighResClockSeconds());
 
         MemoSummary->Lines->Add("PMR Lap " + IntToStr(liveLapNumber) + " started (sector wrap).");
     }
@@ -4162,6 +4341,15 @@ void __fastcall TFormMotecSetup::generateLiveReport()
 {
     if (liveLaps.empty()) return;
 
+	AppendMomLog("INFO: live report generated; profile=" +
+	             (ChannelProfileCombo != NULL ? ChannelProfileCombo->Text : String("Unknown")) +
+	             "; capturedLaps=" + IntToStr((int)liveLaps.size()));
+
+    auto setExportStatus = [&](const String& status, const String& logDetails) {
+        const bool logged = AppendMomLog(logDetails);
+        StatusBar1->SimpleText = logged ? status : status + " (mom.log write failed)";
+    };
+
     // Use the existing pipeline to generate the report
     ChannelProfile profile = ChannelProfile::AMS2;
     if (ChannelProfileCombo != NULL)
@@ -4184,41 +4372,52 @@ void __fastcall TFormMotecSetup::generateLiveReport()
 
     //StatusBar1->SimpleText = "Live capture complete — " + IntToStr((int)liveLaps.size()) + " laps";
 
-	// LD export (plan_live_export_ld) — write .ld + companion .ldx when toggle is on and samples exist.
-	if (liveSessionRecorder.enabled() && liveSessionRecorder.hasSamples()) {
-	    // Profile string for the Exports sub-folder.
+    if (!liveSessionRecorder.enabled()) {
+        setExportStatus("Report generated; LD export skipped (recording is disabled).",
+                        "INFO: report generated; LD export skipped because recording is disabled");
+        return;
+    }
+    if (!liveSessionRecorder.hasSamples()) {
+        setExportStatus("Report generated; LD export skipped (no telemetry samples were recorded).",
+                        "WARN: report generated; LD export skipped because no telemetry samples were recorded");
+        return;
+    }
+
+	// LD export (plan_live_export_ld) — write .ld + companion .ldx when recording is enabled.
+	{
+	    // Game/profile folder for the MoTeC export tree.
 	    std::string profileStr;
 	    switch ((ChannelProfile)ChannelProfileCombo->ItemIndex) {
 	        case ChannelProfile::AMS2:   profileStr = "AMS2"; break;
-	        case ChannelProfile::EvoM1:  profileStr = "EvoM1"; break;
+	        case ChannelProfile::EvoM1:  profileStr = "Evo";  break;
 	        case ChannelProfile::Pmr:    profileStr = "PMR";  break;
 	        default:                     profileStr = "RaceRoom"; break;
 	    }
 
-	    // Sanitize a filename part: strip illegal chars, trim trailing space/dot, cap at 40.
+	    // Sanitize a Windows path component while preserving the game-provided name.
 	    auto sanitizePart = [](std::string s) -> std::string {
 	        for (auto& c : s) if (c=='/'||c=='\\'||c==':'||c=='*'||c=='?'||c=='"'||c=='<'||c=='>'||c=='|') c='_';
 	        while (!s.empty() && (s.back() == ' ' || s.back() == '.')) s.pop_back();
-	        if ((int)s.size() > 40) s.resize(40);
-	        return s;
+	        return s.empty() ? "Unknown" : s;
 	    };
 
 	    std::string vehiclePart = sanitizePart(liveVehicleName.empty() ? "Unknown" : liveVehicleName);
 	    std::string trackPart   = sanitizePart(liveTrackName.empty()    ? "Unknown"  : liveTrackName);
 
-	    // Timestamp: YYYYMMDD_HHNN from current local time.
-	    String tsStr       = FormatDateTime("yyyymmdd_hhnn", Now());
+	    // Timestamp: DDMMYYYY_HHMM from current local time (Delphi uses nn for minutes).
+	    String tsStr       = FormatDateTime("ddmmyyyy_hhnn", Now());
 	    std::string timestampPart = WideStringToUtf8(tsStr);
 
-	    // Session type: live capture doesn't expose a race/practice flag — use "Live".
-	    std::string baseName = vehiclePart + "_" + trackPart + "_Live_" + timestampPart;
+	    std::string baseName = vehiclePart + "_" + trackPart + "_" + timestampPart;
 
-	    // Build output path: <AppDir>/Exports/<Profile>/<base>.ld (+ .ldx).
-	    std::string dir     = WideStringToUtf8(AppDirPath()) + "\\Exports\\" + profileStr;
+	    // Build output path: <AppDir>/MoTec/<Game>/<Car>/<Track>/<base>.ld (+ .ldx).
+	    std::string dir     = WideStringToUtf8(AppDirPath()) + "\\MoTec\\" + profileStr +
+	                          "\\" + vehiclePart + "\\" + trackPart;
 	    
 	    // Add error checking for directory creation
 	    if (!EnsurePathExists(dir)) {
-	        StatusBar1->SimpleText = "LD export FAILED (directory creation failed): " + Utf8ToVcl(baseName) + ".ld";
+	        setExportStatus("LD export failed (directory creation failed).",
+	                        "ERROR: could not create export directory: " + Utf8ToVcl(dir));
 	        return;  // Exit early to prevent further processing with invalid path
 	    }
 
@@ -4249,7 +4448,8 @@ void __fastcall TFormMotecSetup::generateLiveReport()
 
 	        // Add safety check for file paths
 	        if (ldPath.empty() || ldxPath.empty()) {
-	            StatusBar1->SimpleText = "LD export FAILED (invalid file path): " + Utf8ToVcl(baseName) + ".ld";
+	            setExportStatus("LD export failed (invalid file path).",
+	                            "ERROR: invalid export file path for base name: " + Utf8ToVcl(baseName));
 	            return;
 	        }
 
@@ -4258,29 +4458,37 @@ void __fastcall TFormMotecSetup::generateLiveReport()
 	            // Companion .ldx with beacon markers.
 	            const auto& beaconsRef  = liveSessionRecorder.beacons();
 	            std::vector<int64_t> beaconsUs(beaconsRef.begin(), beaconsRef.end());
-	            WriteLdxBeacons(ldxPath, beaconsUs);
+	            if (!WriteLdxBeacons(ldxPath, beaconsUs)) {
+	                setExportStatus("LD file written, but LDX beacon file failed.",
+	                                "ERROR: LD written to " + Utf8ToVcl(ldPath) +
+	                                " but LDX could not be written to " + Utf8ToVcl(ldxPath));
+	                return;
+	            }
 
 	            // Status bar feedback + clear buffer (plan: reset after export).
-	            StatusBar1->SimpleText = "LD exported: " + Utf8ToVcl(baseName) + ".ld (" + IntToStr((int)liveSessionRecorder.channelCount()) + " channels)";
+	            String exportDetails = "INFO: LD/LDX export succeeded; LD=" + Utf8ToVcl(ldPath) +
+	                "; LDX=" + Utf8ToVcl(ldxPath) +
+	                "; channels=" + IntToStr((int)ldChannels.size()) +
+	                "; beacons=" + IntToStr((int)beaconsUs.size());
+	            setExportStatus("LD/LDX exported (" + IntToStr((int)ldChannels.size()) + " channels).",
+	                            exportDetails);
 	            liveSessionRecorder.clear();   // free memory; next session starts fresh.
 	        } else {
-	            StatusBar1->SimpleText = "LD export FAILED (disk write error): " + Utf8ToVcl(baseName) + ".ld";
-	            // Log the specific failure reason for debugging
-	            String errorMsg = "Failed to write LD file: ";
-	            // Probe write access without truncating the file (fmCreate would).
+	            DWORD probeError = ERROR_SUCCESS;
 	            HANDLE probe = CreateFileA(ldPath.c_str(), GENERIC_WRITE, 0, NULL,
 	                                       OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
 	            if (probe != INVALID_HANDLE_VALUE) {
 	                CloseHandle(probe);
-	                errorMsg += "(disk full or write error)";
 	            } else {
-	                errorMsg += "(permission issue or path invalid)";
+	                probeError = GetLastError();
 	            }
-	            StatusBar1->SimpleText = errorMsg;
+	            setExportStatus("LD export failed (file write error).",
+	                            "ERROR: could not write LD file " + Utf8ToVcl(ldPath) +
+	                            "; probe GetLastError=" + IntToStr((int)probeError));
 	        }
 	    } else {
-	        // No channels to export - this is not necessarily an error
-	        StatusBar1->SimpleText = "No samples recorded for LD export";
+	        setExportStatus("LD export failed (no usable channels).",
+	                        "ERROR: recorder had samples but no usable LD channels were produced");
 	    }
 	}
 }
@@ -4380,40 +4588,77 @@ void __fastcall TFormMotecSetup::UpdateReportTabs(const ReportResult& result)
         MemoSummary->Text = formatForMemo(result.at(ReportSection::Summary).content);
     }
 
-    // Plan §10a — live collection-rate line appended to the Summary memo so it stays
-    // visible alongside report content while a live session is running.
-    if (liveActive && liveFrameCount > 0) {
+    // Keep producer capture rate separate from the rate at which the UI drains frames.
+    const bool hasCaptureThread = liveMode == LIVE_EVO || liveMode == LIVE_AMS2 || liveMode == LIVE_R3E;
+    __int64 capturedFrameCount = 0;
+    double captureStartMs = 0.0;
+    int queuedFrameCount = 0;
+    if (hasCaptureThread) {
+        std::lock_guard<std::mutex> lock(frameMutex);
+        capturedFrameCount = liveCapturedFrameCount;
+        captureStartMs = liveCaptureStartMs;
+        queuedFrameCount = static_cast<int>(frameBuffer.size());
+    }
+
+    // Live capture diagnostics stay visible alongside report content.
+    if (liveActive && (liveFrameCount > 0 || capturedFrameCount > 0)) {
         const bool isFrRate = ReadReportLanguageSetting() == ReportLanguage::French;
-        const double elapsedSec = ((double)(GetTickCount64() - (__int64)liveSessionStartMs)) / 1000.0;
+        const double nowMs = static_cast<double>(GetTickCount64());
+        const double processedElapsedSec = liveSessionStartMs > 0.0
+            ? (nowMs - liveSessionStartMs) / 1000.0 : 0.0;
+        const double captureElapsedSec = captureStartMs > 0.0
+            ? (nowMs - captureStartMs) / 1000.0 : 0.0;
+        const double processedHz = processedElapsedSec >= 0.5
+            ? static_cast<double>(liveFrameCount) / processedElapsedSec : 0.0;
+        const double capturedHz = captureElapsedSec >= 0.5
+            ? static_cast<double>(capturedFrameCount) / captureElapsedSec : 0.0;
         String rateLine;
         bool lagWarning = false;
-        if (elapsedSec >= 0.5) { // minimum window for a meaningful average
-            const double avgHz = (double)liveFrameCount / elapsedSec;
-            rateLine = String(isFrRate ? L"Taux de collecte : " : L"Collection rate: ")
-                + FormatFloat("0.0", avgHz)
-                + String(isFrRate ? L" Hz en moyenne sur " : L" Hz avg over ")
-                + IntToStr((int)liveFrameCount)
-                + String(isFrRate ? L" images / " : L" frames / ")
-                + IntToStr((int)(elapsedSec + 0.5))
-                + String(liveMode == LIVE_EVO
-                            ? (isFrRate ? L" s [physique]" : L" s [physics]")
-                            : L" s");
-            // AC EVO: compare against the sim-reported frame rate; warn on reader lag.
-            if (liveMode == LIVE_EVO && liveEvoFpsAvg > 5) {
-                const double ratio = avgHz / (double)liveEvoFpsAvg;
-                rateLine += String(isFrRate ? L" | gfx simulation " : L" | sim gfx ")
-                    + IntToStr(liveEvoFpsAvg) + L" Hz";
-                if (ratio < 0.85)
-                    lagWarning = true;
-            }
+        String processedPart;
+        if (processedElapsedSec >= 0.5) {
+            processedPart = String(isFrRate ? L"Traitement UI : " : L"UI processed: ")
+                + FormatFloat("0.0", processedHz)
+                + String(isFrRate ? L" Hz moy. (" : L" Hz avg (")
+                + IntToStr(liveFrameCount)
+                + String(isFrRate ? L" images)" : L" frames)");
         } else {
-            rateLine = String(isFrRate ? L"Collecte démarrée (" : L"Collection started (")
-                + IntToStr((int)liveFrameCount)
-                + String(isFrRate ? L" images pour l'instant)." : L" frames so far).");
+            processedPart = String(isFrRate ? L"Traitement UI : " : L"UI processed: ")
+                + IntToStr(liveFrameCount)
+                + String(isFrRate ? L" images" : L" frames");
+        }
+
+        if (hasCaptureThread) {
+            String capturePart;
+            if (captureElapsedSec >= 0.5) {
+                capturePart = String(isFrRate ? L"Capture : " : L"Capture: ")
+                    + FormatFloat("0.0", capturedHz)
+                    + String(isFrRate ? L" Hz moy. (" : L" Hz avg (")
+                    + IntToStr(capturedFrameCount)
+                    + String(isFrRate ? L" images)" : L" frames)");
+            } else {
+                capturePart = String(isFrRate ? L"Capture : " : L"Capture: ")
+                    + IntToStr(capturedFrameCount)
+                    + String(isFrRate ? L" images" : L" frames");
+            }
+            rateLine = capturePart + " | " + processedPart
+                + String(isFrRate ? L" | en file : " : L" | queued: ")
+                + IntToStr(queuedFrameCount)
+                + String(isFrRate ? L" | pertes par d\u00e9bordement : " : L" | overflow drops: ")
+                + IntToStr(liveDroppedFrames.load(std::memory_order_relaxed));
+        } else {
+            rateLine = String(isFrRate ? L"Collecte : " : L"Collection: ") + processedPart;
+        }
+
+        // Compare the producer-side capture rate, not the UI drain rate, with EVO's reported FPS.
+        if (liveMode == LIVE_EVO && liveEvoFpsAvg > 5) {
+            rateLine += String(isFrRate ? L" | simulation gfx " : L" | sim gfx ")
+                + IntToStr(liveEvoFpsAvg) + L" Hz";
+            if (captureElapsedSec >= 0.5 && capturedHz / static_cast<double>(liveEvoFpsAvg) < 0.85)
+                lagWarning = true;
         }
         MemoSummary->Lines->Add(rateLine);
         if (lagWarning)
-            MemoSummary->Lines->Add(liveMessage("Warning: reader lag - consider lowering LiveTimer interval.", L"Avertissement : retard du lecteur - réduisez l'intervalle de LiveTimer."));
+            MemoSummary->Lines->Add(liveMessage("Warning: capture reader lag relative to EVO's reported FPS.", L"Avertissement : la lecture en capture est en retard sur le FPS signalé par EVO."));
     }
 
     if (result.count(ReportSection::General)) {

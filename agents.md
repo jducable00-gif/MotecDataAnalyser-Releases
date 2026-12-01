@@ -76,7 +76,7 @@ Source file (CSV / LD-LDX) / Live capture (AMS2, AC EVO, PMR UDP, RaceRoom)
 
 | File | Purpose | Loaded by |
 |------|---------|-----------|
-| `MotecDataAnalyser.ini` | UI options: `[General]` ReportLanguage / ChannelProfile / LiveCapture / PreReleaseUpdates, per-dialog `LastFolder`; `[Window]` geometry; `[PMR]` Port; `[WebServer]` tablet viewer port / bind / LAN opt-in; `[ReleaseInfo]` update cache + declined tags | on start / on change |
+| `MotecDataAnalyser.ini` | UI options: `[General]` ReportLanguage / ChannelProfile / LiveCapture / PreReleaseUpdates / GenerateMoTecFile / EnableMomLog, per-dialog `LastFolder`; `[Window]` geometry; `[PMR]` Port; `[WebServer]` tablet viewer port / bind / LAN opt-in; `[ReleaseInfo]` update cache + declined tags | on start / on change |
 | `MotecDataAnalyser.thresholds.ini` | Numeric thresholds (`g_thresholds`), `[SymptomWeights]` overrides, `[Diagnostic]` detector constants, `[CornerSegmentation]` block; auto-created if missing | at startup -> **restart required** after edits |
 | `MotecDataAnalyser.rules.json` *(optional)* | Custom symptoms / aliases / weights (JSON). Fallback: `buildDefaults()` in code | at startup, before thresholds |
 | `MotecDataAnalyser.mapping.json` | Channel alias mappings per profile (EVOM1, AMS2, PMR, R3E) + virtual channels (Rake) | at startup, after rules |
@@ -226,8 +226,12 @@ thread and queues frames under `frameMutex`:
 | (not connected) | 10 ms | idle backoff |
 | **PMR** | — | **no capture thread**: UDP drain is already non-blocking, handled on the timer |
 
-`frameBuffer` is capped at **1000** frames (`erase(frameBuffer.begin())` drops the oldest).
-`LiveTimerTimer` (UI thread) `swap`s the buffer out and processes it.
+`frameBuffer` is a deque capped at **1000** frames; `pop_front()` drops the oldest in O(1).
+Overflow and queued frames discarded on stop/reconnect are counted and summarized in the UI.
+`stopLiveCapture()` joins the worker before changing connection state or closing shared memory.
+`LiveTimerTimer` (UI thread) `swap`s the buffer out and processes it. The live summary
+distinguishes capture-thread accepted-frame rate from UI-processed rate and shows queue depth
+and overflow drops, so a slow producer can be separated from a lagging consumer.
 
 The **adaptive** `LiveTimer->Interval` is clamped to **2-33 ms** and written at most every
 **15 accepted frames** (~4 Hz at 60 fps), together with the live-FPS readout on
@@ -284,7 +288,7 @@ The **adaptive** `LiveTimer->Interval` is clamped to **2-33 ms** and written at 
 | File | Role |
 |------|------|
 | `Project1.cpp` | `WinMain`, creates `TFormMotecSetup`; handles the `/updated` swap cleanup |
-| `MotecSetupForm.h/.cpp/.dfm` | Main VCL form: file dialogs, progress, report tabs, GDI+ paint boxes (tyre temps, suspension/damper), threshold INI load/save, live-capture wiring + threading, self-update UI |
+| `MotecSetupForm.h/.cpp/.dfm` | Main VCL form: file dialogs, progress, report tabs, GDI+ paint boxes (tyre temps, suspension/damper), threshold INI load/save, live-capture wiring + threading, opt-in exe-relative `mom.log` diagnostics, self-update UI |
 | `MotecSettingsForm.h/.cpp/.dfm` | Threshold editor dialog (9 tabs: General, Tyre, Handling, Thermal, Suspension, PMR UDP, Tablet Viewer, Diagnostics, Corners). Reads/writes `g_thresholds` directly |
 | `LiveChannelResolver.h/.cpp` | Table-driven live feed: `ResolvedChannelTable::build(profile)` resolves mapping.json LIVE rows into per-alias value sinks (`FeedLapFromTable(lap, rawDict, table, tSeconds)`); damper dual-write for PMR (springStrain → susTravel + damper addSample) attached at build time. Ride-height sinks: `Ride_Height_FL→aeroHeight0`, `FR→aeroHeight1`, `RL→aeroHeight2`, `RR→aeroHeight3` |
 | `MotecSetupAnalyzer.h` | Core types: `LapStats`, `DataProvider`, `AnalysisAlias`, `ChannelMapping`, `AnalysisRule`, `AnalysisRegistry`, `AnalysisResult`, `AnalysisSettings`, `Thresholds` + `g_thresholds`, **5** inline rule classes, damper-velocity detection (`evaluateDamperWheel`, `hasDamperIssue`), `CauseEntry` (used by the `diag::` cause ranking). Includes `CornerIdentity.h` early and `CornerAnalysis.h` + `CornerSegmenter.h` just before `LapStats` |

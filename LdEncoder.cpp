@@ -16,15 +16,21 @@
 #include <cstring>
 #include <cmath>
 #include <cerrno>
+#include <ctime>
 #ifdef _WIN32
 #   include <direct.h>
 #endif
 
 namespace {
 
-const size_t kMinFileSize = 1636;      // decoder rejects files smaller than this
-const size_t kBlockAreaStart = 512;    // first block address (after header text fields, which end at 478)
-const size_t kBlockStride = 96;        // per-block slot: content ends at +80, stride keeps slots disjoint
+const size_t kHeaderSize = 0x6E2;
+const size_t kEventBlockSize = 0x482;
+const size_t kChannelMetadataStart = kHeaderSize + kEventBlockSize;
+const size_t kChannelMetadataStride = 124;
+
+size_t align16(size_t value) {
+    return (value + 15u) & ~static_cast<size_t>(15u);
+}
 
 void putU32(std::vector<unsigned char>& buf, size_t offset, unsigned long value) {
     for (int i = 0; i < 4 && offset + static_cast<size_t>(i) < buf.size(); ++i)
@@ -62,41 +68,76 @@ bool buildLdBuffer(const LdExportOptions& opts, const std::vector<LdChannelData>
     if (nBlocks == 0)
         return false;
 
-    // Data area starts right after the block chain.
-    size_t dataAreaStart = kBlockAreaStart + nBlocks * kBlockStride;   // already a multiple of 4
+    size_t dataAreaStart = align16(kChannelMetadataStart + nBlocks * kChannelMetadataStride);
     std::vector<size_t> channelDataOffset(nBlocks);
+    size_t totalSize = dataAreaStart;
     for (size_t i = 0; i < nBlocks; ++i) {
-        if (i > 0)
-            dataAreaStart += chans[i - 1]->values.size() * sizeof(float);
-        channelDataOffset[i] = dataAreaStart;
+        channelDataOffset[i] = totalSize;
+        totalSize += chans[i]->values.size() * sizeof(float);
     }
-
-    size_t totalSize = dataAreaStart + chans[nBlocks - 1]->values.size() * sizeof(float);
-    if (totalSize < kMinFileSize)
-        totalSize = kMinFileSize;   // zero-padded tail satisfies the decoder's minimum-size check
 
     out.assign(totalSize, 0);
 
-    putU32(out, 8, static_cast<unsigned long>(kBlockAreaStart));       // chain head -> first block
-    writeTextField(out, 158, opts.driverName, 64);
-    writeTextField(out, 222, opts.vehicleName, 128);
-    writeTextField(out, 350, opts.trackName, 128);
+    putU32(out, 0, 0x40);                                               // MoTeC ADL log marker
+    putU32(out, 8, static_cast<unsigned long>(kChannelMetadataStart));  // first channel record
+    putU32(out, 12, static_cast<unsigned long>(channelDataOffset[0]));  // first channel samples
+    putU32(out, 0x24, static_cast<unsigned long>(kHeaderSize));         // event block
+
+    // These fixed ADL header fields are present in the bundled valid MoTeC logs.
+    writeFloat32(out, 0x40, 48.0f);
+    putU16(out, 0x44, 15);
+    putU32(out, 0x46, 12007);
+    writeTextField(out, 0x4A, "ADL", 8);
+    putU16(out, 0x52, 420);
+    putU16(out, 0x54, 128);
+    putU32(out, 0x56, static_cast<unsigned long>(nBlocks));
+    putU32(out, 0x5DE, 0x00D20822);
+
+    const std::time_t now = std::time(NULL);
+    const std::tm* localTime = std::localtime(&now);
+    if (localTime) {
+        char date[16] = {};
+        char time[16] = {};
+        if (std::strftime(date, sizeof(date), "%d/%m/%Y", localTime) > 0)
+            writeTextField(out, 0x5E, date, 15);
+        if (std::strftime(time, sizeof(time), "%H:%M:%S", localTime) > 0)
+            writeTextField(out, 0x7E, time, 15);
+    }
+
+    writeTextField(out, 0x9E, opts.driverName, 63);
+    writeTextField(out, 0xDE, opts.vehicleName, 63);
+    writeTextField(out, 0x15E, opts.trackName, 63);
+    writeTextField(out, 0x624, "Live capture export", 63);
+
+    // The ADL header repeats the first channel's data descriptor.
+    putU32(out, 0x10, static_cast<unsigned long>(chans[0]->values.size()));
+    putU32(out, 0x14, 7ul << 16);                                      // counter=0, type=float32
+    putU16(out, 0x18, 4);
+    int firstFrequency = chans[0]->frequencyHz;
+    if (firstFrequency <= 0) firstFrequency = 60;
+    if (firstFrequency > 32767) firstFrequency = 32767;
+    putU16(out, 0x1A, static_cast<unsigned short>(firstFrequency));
+    putU16(out, 0x1E, 1);                                               // multiplier
+    putU16(out, 0x20, 1);                                               // scale
 
     for (size_t i = 0; i < nBlocks; ++i) {
-        const size_t base = kBlockAreaStart + i * kBlockStride;
-        putU32(out, base + 4, static_cast<unsigned long>(i + 1 < nBlocks ? base + kBlockStride : 0)); // nextBlock (0 ends chain)
-        putU32(out, base + 8, static_cast<unsigned long>(channelDataOffset[i]));                       // dataStart
-        putU32(out, base + 12, static_cast<unsigned long>(chans[i]->values.size()));                   // count
-        putU16(out, base + 18, 7);      // type: float
-        putU16(out, base + 20, 4);      // entrySize
+        const size_t base = kChannelMetadataStart + i * kChannelMetadataStride;
+        putU32(out, base, static_cast<unsigned long>(i > 0 ? base - kChannelMetadataStride : 0));
+        putU32(out, base + 4, static_cast<unsigned long>(
+            i + 1 < nBlocks ? base + kChannelMetadataStride : 0));
+        putU32(out, base + 8, static_cast<unsigned long>(channelDataOffset[i]));
+        putU32(out, base + 12, static_cast<unsigned long>(chans[i]->values.size()));
+        putU16(out, base + 18, 7);      // data type: float32
+        putU16(out, base + 20, 4);      // entry size
         int freq = chans[i]->frequencyHz;
-        if (freq <= 0) freq = 60;       // decoder skips blocks with frequency <= 0
+        if (freq <= 0) freq = 60;
         if (freq > 32767) freq = 32767;
-        putU16(out, base + 22, static_cast<unsigned short>(freq));   // I16 in range here
-        putU16(out, base + 30, 0);      // decimalShift (ignored for type 7)
+        putU16(out, base + 22, static_cast<unsigned short>(freq));
+        putU16(out, base + 26, 1);      // multiplier
+        putU16(out, base + 28, 1);      // scale
 
-        writeTextField(out, base + 32, chans[i]->name, 32);           // name: max 31 chars + NUL
-        writeTextField(out, base + 72, chans[i]->unit, 8);            // unit: max 7 chars + NUL
+        writeTextField(out, base + 32, chans[i]->name, 31);
+        writeTextField(out, base + 72, chans[i]->unit, 11);
 
         for (size_t s = 0; s < chans[i]->values.size(); ++s)
             writeFloat32(out, channelDataOffset[i] + s * sizeof(float), chans[i]->values[s]);
@@ -115,8 +156,8 @@ bool writeFileBytes(const std::string& path, const unsigned char* bytes, size_t 
     if (!fp)
         return false;
     const size_t written = count ? std::fwrite(bytes, 1, count, fp) : 0;
-    std::fclose(fp);
-    return written == count;
+    const int closeResult = std::fclose(fp);
+    return written == count && closeResult == 0;
 }
 
 } // namespace
@@ -131,35 +172,42 @@ bool WriteLdFile(const std::string& path, const LdExportOptions& opts,
     return writeFileBytes(path, &buffer[0], buffer.size());
 }
 
-void WriteLdxBeacons(const std::string& ldxPath, const std::vector<int64_t>& beaconTimesUs) {
+bool WriteLdxBeacons(const std::string& ldxPath, const std::vector<int64_t>& beaconTimesUs) {
 #ifdef _WIN32
     FILE* fp = NULL;
     if (fopen_s(&fp, ldxPath.c_str(), "wb") != 0 || !fp)
-        return;
+        return false;
 #else
     FILE* fp = std::fopen(ldxPath.c_str(), "wb");
 #endif
     if (!fp)
-        return;
+        return false;
 
-    // The decoder scans for literal `Time="` then strtod()s the value (microseconds).
     const char header[] = "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n"
-                          "<MoTeC_LDX>\n  <Beacons>\n";
-    std::fwrite(header, 1, sizeof(header) - 1, fp);
+                          "<LDXFile Version=\"1.6\"><Layers><Layer><MarkerBlock>\n"
+                          "  <MarkerGroup Name=\"Beacons\" Index=\"5\">\n";
+    bool ok = std::fwrite(header, 1, sizeof(header) - 1, fp) == sizeof(header) - 1;
 
-    for (size_t i = 0; i < beaconTimesUs.size(); ++i) {
-        char line[64];
+    for (size_t i = 0; ok && i < beaconTimesUs.size(); ++i) {
+        char line[128];
 #ifdef _WIN32
-        sprintf_s(line, sizeof(line), "<Beacon Time=\"%I64d\" />\n", static_cast<int64_t>(beaconTimesUs[i]));
+        const int length = sprintf_s(line, sizeof(line),
+            "    <Marker Version=\"100\" ClassName=\"BCN\" Name=\"Lap%lu\" Time=\"%I64d\" />\n",
+            static_cast<unsigned long>(i + 1), static_cast<int64_t>(beaconTimesUs[i]));
 #else
-        snprintf(line, sizeof(line), "<Beacon Time=\"%lld\" />\n", static_cast<long long>(beaconTimesUs[i]));
+        const int length = snprintf(line, sizeof(line),
+            "    <Marker Version=\"100\" ClassName=\"BCN\" Name=\"Lap%lu\" Time=\"%lld\" />\n",
+            static_cast<unsigned long>(i + 1), static_cast<long long>(beaconTimesUs[i]));
 #endif
-        std::fwrite(line, 1, strlen(line), fp);
+        ok = length > 0 && static_cast<size_t>(length) < sizeof(line) &&
+             std::fwrite(line, 1, static_cast<size_t>(length), fp) == static_cast<size_t>(length);
     }
 
-    const char footer[] = "  </Beacons>\n</MoTeC_LDX>\n";
-    std::fwrite(footer, 1, sizeof(footer) - 1, fp);
-    std::fclose(fp);
+    const char footer[] = "  </MarkerGroup></MarkerBlock></Layer></Layers></LDXFile>\n";
+    if (ok)
+        ok = std::fwrite(footer, 1, sizeof(footer) - 1, fp) == sizeof(footer) - 1;
+    const int closeResult = std::fclose(fp);
+    return ok && closeResult == 0;
 }
 
 bool EnsurePathExists(const std::string& dirPath) {

@@ -3,7 +3,7 @@
 // Active only while the "Generate MoTeC File" toggle is on: every frame, each
 // resolved channel's standard-unit value (raw * factor + offset) is appended to a
 // per-channel sample vector keyed by its semantic alias ("Vehicle_Speed", ...).
-// Beacon timestamps (wall-clock µs at pit→track transitions) are collected in the
+// Beacon timestamps (session-relative µs at lap boundaries) are collected in the
 // same buffer and written into the companion .ldx file. Data accumulates across
 // laps for the whole session; it is flushed to disk during report generation, then
 // cleared. Memory-only by design (~100 MB per 45-minute race at ~60 Hz).
@@ -49,7 +49,7 @@ public:
     void feed(const LiveChannel::ResolvedChannelTable& table, const std::unordered_map<std::string, double>& raw,
               double timeSeconds);
 
-    void recordBeacon(int64_t timeUs) { m_beacons.push_back(timeUs); }
+    void recordBeacon(double timeSeconds);
 
     size_t channelCount()  const { return m_channels.size(); }
     bool   hasSamples()    const;      // true when at least one sample was recorded this session
@@ -59,9 +59,11 @@ private:
     ChannelEntry* findOrCreate(const std::string& name);
 
     bool                                        m_enabled = false;
+    bool                                        m_hasTimeOrigin = false;
+    double                                      m_timeOriginSeconds = 0.0;
     std::vector<ChannelEntry>                   m_channels;          // insertion order == export order
     std::unordered_map<std::string, size_t>     m_indexByName;       // fast per-frame lookup (hot path)
-    std::vector<int64_t>                        m_beacons;           // wall-clock µs at lap transitions
+    std::vector<int64_t>                        m_beacons;           // session-relative µs at lap boundaries
 
 public:
     const std::vector<ChannelEntry>& channels()  const { return m_channels; }
