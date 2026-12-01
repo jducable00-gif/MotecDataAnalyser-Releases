@@ -108,7 +108,7 @@ extern "C" {
 
 // Version affichée dans la barre de statut. Bumpée par scripts/release.ps1 lors
 // de chaque release (le script met aussi à jour ce fichier et le commit).
-static const char* kAppVersion = "V5.7.1-pre";
+static const char* kAppVersion = "V6.0";
 
 // Diagnostic self-update : append-only log texte UTF-8 dans <dirExe>\MotecDataAnalyser.update.log.
 // Thread-safe (mutex interne) ; utilisé par downloadReleaseAsset + startSelfUpdate pour tracer
